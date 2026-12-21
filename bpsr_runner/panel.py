@@ -91,9 +91,6 @@ class PanelApp:
         self.char_name = ""                  # 게임에서 읽은 캐릭터 이름 (올린 사람으로 적힌다)
         self.sh_dungeon = settings.dungeon
         self.sh_difficulty = settings.difficulty
-        self.sh_list: Optional[List[dict]] = None    # 서버의 경로 목록. None = 아직 안 불러옴
-        self.sh_pick = 0
-        self.sh_mine = 0
         self.sh_note = ""
         self.sh_job: Optional[routes.Job] = None
         # --- 웨이포인트 받기 창 ---
@@ -102,6 +99,7 @@ class PanelApp:
         self.dl_key = ""
         self.dl_note = ""
         self.dl_job: Optional[routes.Job] = None
+        self.dl_tried = False                        # 목록을 저절로 한 번 불러 봤다
         # --- 프로그램 업데이트 (agent 가 확인하고 적용한다) ---
         self.update_version = ""             # 받을 수 있는 새 버전. 없으면 ""
         self.update_note = ""
@@ -411,12 +409,12 @@ class PanelApp:
             if rec.active:
                 self.tell(rec.cancel())
 
-    # --- 공유 탭 --------------------------------------------------------------
+    # --- 공유 탭: 내가 가진 웨이포인트만 (받기는 받기 창에서) --------------------------
 
-    def _sh_mine_items(self) -> List[routes.RouteFile]:
-        """올릴 수 있는 것: 내가 녹화한 파일 (지금 것과 이전 녹화). 받은 것은 빼고."""
-        return [r for r in routes.local_routes(self.sh_dungeon, self.sh_difficulty, self.waypoint_dir)
-                if r.kind != "shared"]
+    MAX_SHARE_ROWS = 9
+
+    def _sh_items(self) -> List[routes.RouteFile]:
+        return routes.local_routes(self.sh_dungeon, self.sh_difficulty, self.waypoint_dir)[:self.MAX_SHARE_ROWS]
 
     def _sh_done(self, note: str) -> None:
         self.sh_note = note
@@ -425,7 +423,6 @@ class PanelApp:
     def _handle_share(self, event_id: str, index) -> None:
         s = self.settings
         pool = self.dungeons()
-        job_busy = self.sh_job is not None and self.sh_job.busy
         if event_id == "update":
             if self.update_version:
                 self.want_update = True      # agent 가 받아서 적용한다
@@ -435,107 +432,53 @@ class PanelApp:
             if i is not None:
                 self.sh_dungeon = pool[i].file_id
                 self._fix_selection()
-                self.sh_list, self.sh_pick, self.sh_mine = None, 0, 0
-        elif event_id == "sh_difficulty":
+            return
+        if event_id == "sh_difficulty":
             diffs = self._diffs(self.sh_dungeon)
             i = index(len(diffs))
             if i is not None:
                 self.sh_difficulty = diffs[i]
-                self.sh_list, self.sh_pick, self.sh_mine = None, 0, 0
-        elif event_id == "sh_pick":
-            i = index(len(self.sh_list or []))
-            if i is not None:
-                self.sh_pick = i
-        elif event_id == "sh_mine":
-            i = index(len(self._sh_mine_items()))
-            if i is not None:
-                self.sh_mine = i
-        elif job_busy:
+            return
+        if self.sh_job is not None and self.sh_job.busy:
             self.sh_note = "서버와 주고받는 중입니다. 잠시 뒤에 다시 누르세요."
-        elif event_id == "sh_refresh":
-            self._sh_refresh()
-        elif event_id == "sh_get":
-            items = self.sh_list or []
-            if not (0 <= self.sh_pick < len(items)):
-                return
-            item, fid, diff = items[self.sh_pick], self.sh_dungeon, self.sh_difficulty
-            self.sh_note = "받는 중..."
-
-            def got(name, err):
-                if err:
-                    self._sh_done(f"받지 못했습니다: {err}")
-                    return
-                # 받은 것으로 바로 돌게 고른다 (실행 탭의 '경로'에서 다시 바꿀 수 있다)
-                routes.choose(s, fid, diff, name)
-                s.save()
-                self._fix_selection()
-                self._sh_done(f"{item.get('uploader', '?')} 님의 웨이포인트를 받았습니다. 실행 탭의 '웨이포인트'에 골라 두었습니다.")
-            self.sh_job = routes.Job(lambda: routes.download(item, fid, diff, self.waypoint_dir), got)
-        elif event_id == "sh_put":
-            mine = self._sh_mine_items()
-            if not (0 <= self.sh_mine < len(mine)):
-                return
+            return
+        items = self._sh_items()
+        try:
+            r = items[int(event_id.rsplit("_", 1)[1])]
+        except (IndexError, ValueError):
+            return
+        fid, diff = self.sh_dungeon, self.sh_difficulty
+        if event_id.startswith("sh_put_") and r.kind != "shared" and not r.shared_id:
             if not self.char_name:
                 self.sh_note = "캐릭터 이름을 아직 못 읽었습니다. 게임에 접속한 뒤 다시 누르세요."
                 return
-            r, fid, diff = mine[self.sh_mine], self.sh_dungeon, self.sh_difficulty
             self.sh_note = "올리는 중..."
 
             def put(rid, err):
                 if err:
                     self._sh_done(f"올리지 못했습니다: {err}")
-                    return
-                self._sh_refresh(f"올렸습니다. 길드원이 '웨이포인트 받기' 창에서 볼 수 있습니다.")
-                self.say(f"[공유] 올렸습니다 (번호 {rid})")
+                else:
+                    self._sh_done("올렸습니다. 길드원이 '웨이포인트 받기' 창에서 볼 수 있습니다.")
+                    self.dl_all, self.dl_tried = None, False    # 받기 창 목록도 새로
             self.sh_job = routes.Job(
                 lambda: routes.upload(r.name, fid, diff, self.char_name, s.device_id, self.waypoint_dir,
-                                     self.my_class), put)
-        elif event_id == "sh_del":
-            items = self.sh_list or []
-            if not (0 <= self.sh_pick < len(items)) or not items[self.sh_pick].get("mine"):
-                return
-            rid = str(items[self.sh_pick]["id"])
-            self.sh_note = "지우는 중..."
+                                      self.my_class), put)
+        elif event_id.startswith("sh_del_") and r.kind != "shared" and r.shared_id:
+            self.sh_note = "서버에서 지우는 중..."
 
             def gone(_, err):
                 if err:
                     self._sh_done(f"지우지 못했습니다: {err}")
-                    return
-                self._sh_refresh("서버에서 지웠습니다 (내 PC의 파일은 그대로입니다).")
-            self.sh_job = routes.Job(lambda: routes.delete(rid, s.device_id), gone)
-
-    def _sh_refresh(self, after: str = "") -> None:
-        fid, diff = self.sh_dungeon, self.sh_difficulty
-        self.sh_note = after or "목록을 불러오는 중..."
-
-        def listed(items, err):
-            if err:
-                self._sh_done(f"목록을 못 불러왔습니다: {err}")
-                return
-            if (fid, diff) != (self.sh_dungeon, self.sh_difficulty):
-                return                       # 그새 다른 던전을 골랐다
-            self.sh_list, self.sh_pick = items, 0
-            self.sh_note = after or (f"서버에 {len(items)}개 있습니다." if items
-                                     else "서버에 아직 올라온 웨이포인트가 없습니다.")
-        self.sh_job = routes.Job(lambda: routes.server_list(fid, diff, self.settings.device_id), listed)
-
-    def _sh_item_text(self, item: dict, have: set) -> str:
-        date = routes.when(item.get("created", ""))
-        who = routes.class_text(item)
-        text = (f"{item.get('uploader', '?')}" + (f" · {who}" if who else "") + f" · {date} · 점 {item.get('points', 0)}개 · "
-                + routes.rate_text(int(item.get("clears", 0)), int(item.get("fails", 0))))
-        if item.get("mine"):
-            text += " · 내 것"
-        elif str(item.get("id")) in have:
-            text += " · 받음"
-        return text
+                else:
+                    routes.forget_upload(r.name, self.waypoint_dir)
+                    self._sh_done("서버에서 지웠습니다 (내 PC의 파일은 그대로입니다).")
+                    self.dl_all, self.dl_tried = None, False
+            self.sh_job = routes.Job(lambda: routes.delete(r.shared_id, s.device_id), gone)
 
     def _share_rows(self) -> List[dict]:
         pool = self.dungeons()
         diffs = self._diffs(self.sh_dungeon)
         busy = self.sh_job is not None and self.sh_job.busy
-        local = routes.local_routes(self.sh_dungeon, self.sh_difficulty, self.waypoint_dir)
-        have = {r.shared_id for r in local if r.shared_id}
         rows = [
             {"id": "sh_dungeon", "label": "던전", "kind": "dropdown", "enabled": True,
              "options": [d.name_kr for d in pool], "index": self._index(pool, self.sh_dungeon)},
@@ -543,33 +486,21 @@ class PanelApp:
              "options": [DIFFICULTY_LABEL[d] for d in diffs],
              "index": diffs.index(self.sh_difficulty) if self.sh_difficulty in diffs else 0},
         ]
-        items = self.sh_list
-        if items:
-            pick = self.sh_pick if 0 <= self.sh_pick < len(items) else 0
-            rows.append({"id": "sh_pick", "label": "웨이포인트", "kind": "dropdown", "enabled": True,
-                         "options": [self._sh_item_text(it, have) for it in items], "index": pick})
-            rows.append({"kind": "buttons", "buttons": [
-                {"id": "sh_get", "text": "받기", "filled": True, "enabled": not busy},
-                {"id": "sh_del", "text": "서버에서 지우기", "enabled": not busy and bool(items[pick].get("mine"))},
-                {"id": "sh_refresh", "text": "새로고침", "enabled": not busy}]})
-        else:
-            rows.append({"label": "웨이포인트", "kind": "text",
-                         "text": "목록을 불러오세요" if items is None else "올라온 웨이포인트 없음"})
-            rows.append({"id": "sh_refresh", "kind": "button", "text": "목록 불러오기", "filled": True,
-                         "enabled": not busy})
-        mine = self._sh_mine_items()
-        if mine:
-            m = self.sh_mine if 0 <= self.sh_mine < len(mine) else 0
-            rows.append({"id": "sh_mine", "label": "내 녹화", "kind": "dropdown", "enabled": True,
-                         "options": [r.label for r in mine], "index": m})
-            rows.append({"id": "sh_put", "kind": "button", "enabled": not busy and not mine[m].shared_id,
-                         "text": "이미 올린 녹화" if mine[m].shared_id else
-                                 f"올리기 ({self.char_name or '이름 읽는 중'})"})
-        else:
-            rows.append({"label": "내 녹화", "kind": "text", "text": "이 던전·난이도는 녹화한 것이 없습니다"})
+        items = self._sh_items()
+        if not items:
+            rows.append({"kind": "text", "text": "이 던전·난이도는 가진 웨이포인트가 없습니다."})
+        for i, r in enumerate(items):
+            if r.kind == "shared":
+                buttons = []                      # 받은 것: 이미 서버에 있다
+            elif r.shared_id:
+                buttons = [{"id": f"sh_del_{i}", "text": "서버에서 지우기", "enabled": not busy}]
+            else:
+                buttons = [{"id": f"sh_put_{i}", "text": "올리기", "filled": True,
+                            "enabled": not busy and bool(self.char_name)}]
+            rows.append({"kind": "entry", "text": r.label, "buttons": buttons})
         if self.sh_note:
             rows.append({"kind": "text", "text": self.sh_note[:120]})
-        rows.append({"id": "win_open", "kind": "button", "text": "웨이포인트 받기 창 열기 (맵별 목록·추천)"})
+        rows.append({"id": "win_open", "kind": "button", "text": "웨이포인트 받기 창 열기"})
         from . import __version__
         if self.update_version:
             rows.append({"id": "update", "kind": "button", "filled": True,
@@ -712,8 +643,9 @@ class PanelApp:
         keys = self._dl_keys()
         busy = self.dl_job is not None and self.dl_job.busy
         if self.dl_all is None:
-            return [{"id": "dl_refresh", "kind": "button", "text": "목록 불러오기", "filled": True,
-                     "enabled": not busy}]
+            if busy:
+                return [{"kind": "text", "text": "목록을 불러오는 중..."}]
+            return [{"id": "dl_refresh", "kind": "button", "text": "새로고침", "filled": True}]
         idx = next((i for i, k in enumerate(keys) if k[0] == self.dl_key), 0)
         rows = []
         if keys:
@@ -808,6 +740,10 @@ class PanelApp:
     def tick(self, pos: Optional[Position]) -> None:
         """주기적으로 부른다. 녹화 중이면 걸어간 만큼 점을 찍는다."""
         self.pos = pos
+        # 받기 창 목록은 알아서 불러 둔다 (창을 열 때마다 다시). 실패하면 창의 [새로고침]으로.
+        if self.dl_all is None and not self.dl_tried and not (self.dl_job is not None and self.dl_job.busy):
+            self.dl_tried = True
+            self._dl_refresh()
         if self.recorder.active:
             note = self.recorder.feed(pos)
             if note:

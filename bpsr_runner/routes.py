@@ -264,6 +264,20 @@ def upload(name: str, file_id: str, difficulty: str, uploader: str, device: str,
     return rid
 
 
+def forget_upload(name: str, base: str = WAYPOINT_DIR) -> None:
+    """서버에서 지운 내 녹화 파일에 적어 둔 서버 번호를 지운다 (다시 올릴 수 있게)."""
+    path = os.path.join(base, name)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        meta = data.get("metadata")
+        if isinstance(meta, dict) and meta.pop("uploaded_id", None) is not None:
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+    except (OSError, ValueError):
+        pass
+
+
 def delete(rid: str, device: str) -> None:
     _call("DELETE", f"/routes/{rid}", params={"device": device})
 
