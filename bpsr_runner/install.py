@@ -44,6 +44,8 @@ def _inside(path: str, folder: str) -> bool:
 
 
 def game_running() -> bool:
+    if os.environ.get("BPSR_INSTALLER_TEST"):
+        return False                      # test runs (sandbox folders) while the real game is open
     try:
         out = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True,
                              timeout=15, creationflags=0x08000000).stdout
@@ -218,11 +220,23 @@ def find_games(given: str = "") -> list:
     return games or ip.find_game_dirs(given)
 
 
+def _child_out() -> dict:
+    """하위 프로세스의 출력도 같은 곳(설치 창의 기록 파일)으로."""
+    if os.environ.get("BPSR_INSTALL_LOG"):
+        sys.stdout.flush()
+        return {"stdout": sys.stdout, "stderr": sys.stdout}
+    return {}
+
+
 # --- 순서 --------------------------------------------------------------------------
 
 def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     given = argv[0].strip('"') if argv else ""
+    log = os.environ.get("BPSR_INSTALL_LOG")
+    if log:
+        # 설치 창(AutoDungeon_Install.cmd)이 이 파일을 읽어 진행을 보여 준다
+        sys.stdout = sys.stderr = open(log, "w", encoding="utf-8", buffering=1)
     try:
         sys.stdout.reconfigure(line_buffering=True)   # 플러그인 설치(다른 프로세스)와 순서가 섞이지 않게
     except (AttributeError, ValueError):
@@ -236,15 +250,25 @@ def main(argv=None) -> int:
         print("이 묶음에 python 폴더가 없습니다. python 이 들어 있는 묶음(AutoDungeon.zip)을 받아 주세요.")
         return 1
 
-    games = [g for g in find_games(given) if ip.has_stellar(g)]
-    if not games:
-        print("Stellar 가 깔린 게임 폴더를 찾지 못했습니다.")
-        print('  게임 폴더를 뒤에 적어서 실행하세요. 예: setup.bat "D:\\Games\\StarResonance"')
-        return 1
-    # 예전 오토던전이 있던 게임은 모두, 없으면 하나만 고른다
-    used = [g for g in games if os.path.isfile(os.path.join(g, "stellar", "plugins", "botbridge", "agent.json"))
-            or os.path.isdir(os.path.join(g, "stellar", "plugins", "AutoDungeon"))]
-    games = used or [ip._choose(games)]
+    picked = [a.strip('"').rstrip("\\/") for a in argv if a.strip('" ')]
+    if len(picked) > 1 or (picked and os.path.isdir(os.path.join(picked[0], "stellar"))):
+        # 설치 창(AutoDungeon_Install.cmd)에서 고른 게임들: 그대로 쓴다
+        games = [g for g in picked if ip.is_game_dir(g) and ip.has_stellar(g)]
+        for g in picked:
+            if g not in games:
+                print(f"  건너뜀 (Stellar 가 깔린 게임 폴더가 아님): {g}")
+        if not games:
+            return 1
+    else:
+        games = [g for g in find_games(given) if ip.has_stellar(g)]
+        if not games:
+            print("Stellar 가 깔린 게임 폴더를 찾지 못했습니다.")
+            print('  게임 폴더를 뒤에 적어서 실행하세요. 예: setup.bat "D:\\Games\\StarResonance"')
+            return 1
+        # 예전 오토던전이 있던 게임은 모두, 없으면 하나만 고른다
+        used = [g for g in games if os.path.isfile(os.path.join(g, "stellar", "plugins", "botbridge", "agent.json"))
+                or os.path.isdir(os.path.join(g, "stellar", "plugins", "AutoDungeon"))]
+        games = used or [ip._choose(games)]
 
     if not _same(PACKAGE, TARGET):
         print(f"[1/4] 공용 폴더에 복사하는 중... (파일이 많아 1~2분 걸릴 수 있습니다)")
@@ -278,13 +302,15 @@ def main(argv=None) -> int:
         f.write("\n".join(lines) + "\n")
     # 묶음이 옛것이어도 설치하는 순간 최신으로 (릴리스에서 받아 서명을 확인한다)
     print("[3/4] 최신 버전 확인 · 게임 안 플러그인 넣는 중...")
+    sys.stdout.flush()
     subprocess.run([os.path.join(TARGET, "python", "python.exe"), "-X", "utf8",
-                    "-m", "bpsr_runner.updater", "--install-latest"], cwd=TARGET)
+                    "-m", "bpsr_runner.updater", "--install-latest"], cwd=TARGET, **_child_out())
     result = 0
     for g in games:
         print(f"      {g}")
+        sys.stdout.flush()
         r = subprocess.run([os.path.join(TARGET, "python", "python.exe"), "-X", "utf8",
-                            "-m", "bpsr_runner.install_plugin", g], cwd=TARGET)
+                            "-m", "bpsr_runner.install_plugin", g], cwd=TARGET, **_child_out())
         result = result or r.returncode
 
     if olds:
@@ -296,7 +322,8 @@ def main(argv=None) -> int:
         print("")
         print("설치가 끝났습니다. 게임을 켜고 Stellar 메뉴에서 '오토던전'을 여세요.")
         print("웨이포인트는 패널의 [웨이포인트 저장소 열기]에서 받습니다.")
-        if not _same(PACKAGE, TARGET) and not any(_inside(PACKAGE, o) for o in olds):
+        if (not os.environ.get("BPSR_INSTALL_LOG")      # the install window removes its own temp copy
+                and not _same(PACKAGE, TARGET) and not any(_inside(PACKAGE, o) for o in olds)):
             print(f"받은 묶음 폴더({PACKAGE})는 지워도 됩니다.")
     return result
 
