@@ -172,3 +172,32 @@ def relaunch(port: Optional[int], parent: Optional[int]) -> None:
     subprocess.Popen(args, cwd=ROOT, creationflags=0x08000000 | 0x00000200,   # 창 없이, 따로
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      close_fds=True)
+
+
+def install_latest() -> int:
+    """설치할 때 쓴다 (install.py 가 공용 폴더의 파이썬으로 부른다): 릴리스에 더 새 버전이 있으면
+    받아서 서명을 확인하고 이 폴더에 넣는다. 0 = 최신으로 했다/이미 최신, 1 = 못 받았다 (묶음 버전 그대로)."""
+    from . import __version__
+    try:
+        found = check()
+    except Exception as e:
+        print(f"      최신 버전을 확인하지 못했습니다 ({e}). 묶음의 v{__version__} 으로 깝니다.")
+        return 1
+    if not found:
+        print(f"      v{__version__} 이 최신입니다.")
+        return 0
+    version, url = found
+    print(f"      새 버전 v{version} 을 받는 중...")
+    try:
+        # 설치 중에는 게임이 꺼져 있다: 플러그인도 바로 바꾼다
+        print("      " + apply(url, "0"))
+        return 0
+    except Exception as e:
+        print(f"      받지 못했습니다 ({e}). 묶음의 v{__version__} 으로 깝니다.")
+        return 1
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:] == ["--install-latest"]:
+        sys.exit(install_latest())

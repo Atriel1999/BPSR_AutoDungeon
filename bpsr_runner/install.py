@@ -267,7 +267,6 @@ def main(argv=None) -> int:
     else:
         print("[2/4] 예전 오토던전 없음")
 
-    print("[3/4] 게임 안 플러그인 넣는 중...")
     try:
         lines = [x.strip() for x in open(os.path.join(TARGET, "game_dir.txt"), encoding="utf-8-sig") if x.strip()]
     except OSError:
@@ -277,6 +276,10 @@ def main(argv=None) -> int:
             lines.append(g)
     with open(os.path.join(TARGET, "game_dir.txt"), "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
+    # 묶음이 옛것이어도 설치하는 순간 최신으로 (릴리스에서 받아 서명을 확인한다)
+    print("[3/4] 최신 버전 확인 · 게임 안 플러그인 넣는 중...")
+    subprocess.run([os.path.join(TARGET, "python", "python.exe"), "-X", "utf8",
+                    "-m", "bpsr_runner.updater", "--install-latest"], cwd=TARGET)
     result = 0
     for g in games:
         print(f"      {g}")
