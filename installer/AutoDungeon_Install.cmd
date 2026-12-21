@@ -283,7 +283,8 @@ function Start-Install {
                 SetProgress $step '설치하는 중...'
             } catch { Ui }
         }
-        $text = [IO.File]::ReadAllText($log, [Text.Encoding]::UTF8); ShowLog ($text -split "`r?`n")
+        if (Test-Path -LiteralPath $log) { ShowLog ([IO.File]::ReadAllText($log, [Text.Encoding]::UTF8) -split "`r?`n") }
+        if ($p.ExitCode -eq 2) { throw '게임이 켜져 있어요. 게임을 완전히 끄고 [다시]를 눌러 주세요.' }
         if ($p.ExitCode -ne 0) { throw "설치 중 문제가 있었어요 (위 기록을 확인해 주세요)." }
         $ok = $true
         SetProgress 1 "설치가 끝났어요. 게임을 켜고 Stellar 메뉴에서 '오토던전'을 여세요."
