@@ -186,28 +186,34 @@ def tally(item: dict, cls_id: int = 0, role: int = 0) -> tuple:
     return c, f
 
 
-def recommend(items: List[dict], my: Optional[dict]) -> Optional[dict]:
-    """추천 하나. 하나뿐이면 그것. 아니면 내 직업 → 같은 역할 → 전체 순으로, MIN_RUNS 판 이상
-    돈 것끼리 성공률이 가장 높은 것. 어디에도 그만큼 돈 게 없으면 가장 최근에 올라온 것."""
-    if not items:
-        return None
-    if len(items) == 1:
-        return items[0]
+def rank(items: List[dict], my: Optional[dict]) -> List[dict]:
+    """좋은 순서. 내 직업으로 MIN_RUNS 판 이상 돈 것 (그 성공률 높은 순) → 같은 역할로 그만큼 돈 것
+    → 전체로 그만큼 돈 것 → 나머지 (최신순). 같은 단계 안에서는 성공률, 판 수, 최신 순."""
     keys = []
     if my and my.get("cls_id"):
         keys.append({"cls_id": my["cls_id"]})
     if my and my.get("role"):
         keys.append({"role": my["role"]})
     keys.append({})
-    for k in keys:
-        scored = []
-        for it in items:
+
+    def score(it):
+        for tier, k in enumerate(keys):
             c, f = tally(it, **k)
             if c + f >= MIN_RUNS:
-                scored.append((c / (c + f), c + f, it.get("created", ""), it))
-        if scored:
-            return max(scored, key=lambda x: x[:3])[3]
-    return max(items, key=lambda it: it.get("created", ""))
+                return (tier, -c / (c + f), -(c + f), _neg_time(it))
+        return (len(keys), 0, 0, _neg_time(it))
+    return sorted(items, key=score)
+
+
+def _neg_time(it: dict) -> tuple:
+    """최신이 앞에 오도록 하는 정렬 열쇠 (ISO 시각 문자열)."""
+    return tuple(-ord(ch) for ch in str(it.get("created", "")))
+
+
+def recommend(items: List[dict], my: Optional[dict]) -> Optional[dict]:
+    """추천 하나 = rank 의 맨 앞 (하나뿐이면 그것)."""
+    ranked = rank(items, my)
+    return ranked[0] if ranked else None
 
 
 def class_text(item: dict) -> str:

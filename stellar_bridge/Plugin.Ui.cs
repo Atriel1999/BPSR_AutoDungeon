@@ -200,7 +200,7 @@ public sealed partial class Plugin
             _winControl = _services.Windows.Register(new WindowRegistration(
                 Spec: new WindowSpec(
                     Id:          "autodungeon.list",
-                    Title:       "오토던전 - 웨이포인트 받기",
+                    Title:       "웨이포인트 저장소",
                     DefaultRect: new WindowRect(_services.Framework.ScreenWidth - (PanelWidth + WinWidth + 40f), 120f, WinWidth, 0f),
                     Category:    WindowCategory.Tools,
                     Style:       WindowPanelStyle.GlassMenu)

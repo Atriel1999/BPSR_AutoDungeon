@@ -16,8 +16,9 @@
             던전을 돌기 시작하면 그 아래에 '중단' 버튼이 나온다
             (던전과 난이도는 파티장이 정하고, 시작도 파티장이 한다)
   녹화 탭 - 웨이포인트 녹화
-  공유 탭 - 길드 공유 서버의 웨이포인트 받기, 내 녹화 올리기, 프로그램 업데이트
-  웨이포인트 받기 창 - 맵별 목록, 직업별 성공률, 추천 받기 (플러그인의 두 번째 창, "window")
+  내 웨이포인트 탭 - 이 PC의 웨이포인트, 저장소에 올리기/내리기, 이 맵 추천 받기, 프로그램 업데이트
+  웨이포인트 저장소 창 - 길드 공유 서버의 맵별 목록(좋은 순), 직업별 성공률, 받기, 모든 맵 추천 받기
+                       (플러그인의 두 번째 창, "window")
 그 밖의 설정(자동전투, 길목 전투, 컷신 스킵 ...)은 settings.json 의 값을 그대로 쓴다.
 봇의 로그는 패널에 보여주지 않고 봇 프로그램의 콘솔에만 찍는다.
 
@@ -439,8 +440,11 @@ class PanelApp:
             if i is not None:
                 self.sh_difficulty = diffs[i]
             return
-        if self.sh_job is not None and self.sh_job.busy:
-            self.sh_note = "서버와 주고받는 중입니다. 잠시 뒤에 다시 누르세요."
+        if self.sh_job is not None and self.sh_job.busy or self.dl_job is not None and self.dl_job.busy:
+            self.sh_note = "저장소와 주고받는 중입니다. 잠시 뒤에 다시 누르세요."
+            return
+        if event_id == "sh_best":
+            self._best_one(routes.key_of(self.sh_dungeon, self.sh_difficulty))
             return
         items = self._sh_items()
         try:
@@ -458,20 +462,20 @@ class PanelApp:
                 if err:
                     self._sh_done(f"올리지 못했습니다: {err}")
                 else:
-                    self._sh_done("올렸습니다. 길드원이 '웨이포인트 받기' 창에서 볼 수 있습니다.")
-                    self.dl_all, self.dl_tried = None, False    # 받기 창 목록도 새로
+                    self._sh_done("저장소에 올렸습니다.")
+                    self.dl_all, self.dl_tried = None, False    # 저장소 창 목록도 새로
             self.sh_job = routes.Job(
                 lambda: routes.upload(r.name, fid, diff, self.char_name, s.device_id, self.waypoint_dir,
                                       self.my_class), put)
         elif event_id.startswith("sh_del_") and r.kind != "shared" and r.shared_id:
-            self.sh_note = "서버에서 지우는 중..."
+            self.sh_note = "저장소에서 내리는 중..."
 
             def gone(_, err):
                 if err:
                     self._sh_done(f"지우지 못했습니다: {err}")
                 else:
                     routes.forget_upload(r.name, self.waypoint_dir)
-                    self._sh_done("서버에서 지웠습니다 (내 PC의 파일은 그대로입니다).")
+                    self._sh_done("저장소에서 내렸습니다 (내 PC의 파일은 그대로입니다).")
                     self.dl_all, self.dl_tried = None, False
             self.sh_job = routes.Job(lambda: routes.delete(r.shared_id, s.device_id), gone)
 
@@ -493,14 +497,19 @@ class PanelApp:
             if r.kind == "shared":
                 buttons = []                      # 받은 것: 이미 서버에 있다
             elif r.shared_id:
-                buttons = [{"id": f"sh_del_{i}", "text": "서버에서 지우기", "enabled": not busy}]
+                buttons = [{"id": f"sh_del_{i}", "text": "저장소에서 내리기", "enabled": not busy}]
             else:
-                buttons = [{"id": f"sh_put_{i}", "text": "올리기", "filled": True,
+                buttons = [{"id": f"sh_put_{i}", "text": "저장소에 올리기", "filled": True,
                             "enabled": not busy and bool(self.char_name)}]
             rows.append({"kind": "entry", "text": r.label, "buttons": buttons})
         if self.sh_note:
             rows.append({"kind": "text", "text": self.sh_note[:120]})
-        rows.append({"id": "win_open", "kind": "button", "text": "웨이포인트 받기 창 열기"})
+        n = len(self._dl_items(routes.key_of(self.sh_dungeon, self.sh_difficulty)))
+        rows.append({"id": "sh_best", "kind": "button", "filled": True,
+                     "enabled": not busy and n > 0,
+                     "text": f"이 맵 추천 받기 (저장소에 {n}개)" if self.dl_all is not None
+                             else "이 맵 추천 받기 (저장소 목록을 불러오는 중)"})
+        rows.append({"id": "win_open", "kind": "button", "text": "웨이포인트 저장소 열기"})
         from . import __version__
         if self.update_version:
             rows.append({"id": "update", "kind": "button", "filled": True,
@@ -511,7 +520,7 @@ class PanelApp:
     # --- 웨이포인트 받기 창 -----------------------------------------------------
 
     def _dl_keys(self) -> List[tuple]:
-        """받기 창의 맵 목록: 지금 시즌 던전·난이도 중 서버에 웨이포인트가 있는 것. [(키, 던전, 난이도, 개수)]"""
+        """저장소 창의 맵 목록: 지금 시즌 던전·난이도 중 저장소에 웨이포인트가 있는 것. [(키, 던전, 난이도, 개수)]"""
         count = {}
         for it in self.dl_all or []:
             count[it.get("key", "")] = count.get(it.get("key", ""), 0) + 1
@@ -538,18 +547,20 @@ class PanelApp:
             if self.dl_key not in keys:
                 want = routes.key_of(self.settings.dungeon, self.settings.difficulty)
                 self.dl_key = want if want in keys else (keys[0] if keys else "")
-            self.dl_note = after or f"서버에 웨이포인트 {len(items)}개가 있습니다."
+            self.dl_note = after or f"저장소에 웨이포인트 {len(items)}개가 있습니다."
         self.dl_job = routes.Job(lambda: routes.server_all(self.settings.device_id), listed)
 
     def _dl_done(self, note: str) -> None:
         self.dl_note = note
         self.say("[받기] " + note)
 
-    def _dl_get(self, items: List[dict], what: str) -> None:
+    def _dl_get(self, items: List[dict], what: str, share: bool = False) -> None:
         """웨이포인트 여러 개를 차례로 받는다. 받은 것은 그 던전·난이도의 선택으로 정한다
         (단, 지금 '내 녹화'를 고르고 있으면 그대로 둔다)."""
         s = self.settings
         self.dl_note = f"{what} 받는 중..."
+        if share:
+            self.sh_note = self.dl_note
 
         def work():
             got = 0
@@ -570,6 +581,8 @@ class PanelApp:
             else:
                 self._dl_done(f"{what} {got}개를 받았습니다. 실행 탭의 '웨이포인트'에서 고를 수 있습니다."
                               if got else f"{what}: 새로 받을 것이 없습니다 (이미 받았습니다).")
+            if share:
+                self.sh_note = self.dl_note
         self.dl_job = routes.Job(work, done)
 
     def _handle_dl(self, event_id: str, index) -> None:
@@ -585,7 +598,7 @@ class PanelApp:
                 self.dl_key = keys[i][0]
             return
         if busy:
-            self.dl_note = "서버와 주고받는 중입니다. 잠시 뒤에 다시 누르세요."
+            self.dl_note = "저장소와 주고받는 중입니다. 잠시 뒤에 다시 누르세요."
             return
         have = self._have_ids()
         if event_id == "dl_refresh":
@@ -602,19 +615,8 @@ class PanelApp:
                 if err:
                     self._dl_done(f"지우지 못했습니다: {err}")
                 else:
-                    self._dl_refresh("서버에서 지웠습니다 (내 PC의 파일은 그대로입니다).")
+                    self._dl_refresh("저장소에서 내렸습니다 (내 PC의 파일은 그대로입니다).")
             self.dl_job = routes.Job(lambda: routes.delete(rid, self.settings.device_id), gone)
-        elif event_id == "dl_best":
-            # 이 맵의 추천 하나
-            best = routes.recommend(self._dl_items(self.dl_key), self.my_class)
-            if best is not None:
-                if str(best.get("id")) in have:
-                    routes.choose(self.settings, *best["key"].rsplit("_", 1),
-                                  f"{best['key']}@{best['id']}.json")
-                    self.settings.save()
-                    self.dl_note = "추천 웨이포인트는 이미 받았습니다. 실행 탭에서 그것으로 골라 두었습니다."
-                else:
-                    self._dl_get([best], "추천 웨이포인트")
         elif event_id == "dl_best_all":
             # 맵마다 추천 하나씩 (이미 받은 것은 빼고)
             picks = []
@@ -623,6 +625,23 @@ class PanelApp:
                 if best is not None and str(best.get("id")) not in have:
                     picks.append(best)
             self._dl_get(picks, "맵별 추천 웨이포인트")
+
+    def _best_one(self, key: str) -> None:
+        """이 맵의 추천 하나를 받는다 (내 웨이포인트 탭의 버튼). 이미 받았으면 실행 탭에서 그것을 고른다."""
+        if self.dl_all is None:
+            self.sh_note = "저장소 목록을 불러오는 중입니다. 잠시 뒤에 다시 누르세요."
+            return
+        best = routes.recommend(self._dl_items(key), self.my_class)
+        if best is None:
+            self.sh_note = "저장소에 이 맵의 웨이포인트가 없습니다."
+            return
+        fid, diff = key.rsplit("_", 1)
+        if str(best.get("id")) in self._have_ids():
+            routes.choose(self.settings, fid, diff, f"{key}@{best['id']}.json")
+            self.settings.save()
+            self.sh_note = f"추천({best.get('uploader', '?')})은 이미 받았습니다. 실행 탭에서 그것으로 골라 두었습니다."
+            return
+        self._dl_get([best], f"추천 웨이포인트({best.get('uploader', '?')})", share=True)
 
     def _have_ids(self) -> set:
         """이 PC에 이미 받은(또는 내가 올린) 웨이포인트의 서버 번호."""
@@ -653,13 +672,13 @@ class PanelApp:
                          "options": [f"{DUNGEONS[f].name_kr if f in DUNGEONS else f} · "
                                      f"{DIFFICULTY_LABEL.get(d, d)} ({n}개)" for _, f, d, n in keys]})
         rows.append({"kind": "buttons", "buttons": [
-            {"id": "dl_best", "text": "이 맵 추천 받기", "filled": True, "enabled": not busy and bool(keys)},
-            {"id": "dl_best_all", "text": "모든 맵 추천 받기", "enabled": not busy and bool(keys)},
+            {"id": "dl_best_all", "text": "모든 맵 추천 받기", "filled": True, "enabled": not busy and bool(keys)},
             {"id": "dl_refresh", "text": "새로고침", "enabled": not busy}]})
         if not keys:
-            rows.append({"kind": "text", "text": "지금 시즌 던전의 웨이포인트가 서버에 없습니다."})
+            rows.append({"kind": "text", "text": "지금 시즌 던전의 웨이포인트가 저장소에 없습니다."})
             return rows
-        items = sorted(self._dl_items(keys[idx][0]), key=lambda it: it.get("created", ""), reverse=True)
+        # 좋은 순서 (내 직업 → 같은 역할 → 전체 성공률, 기록이 적은 것은 아래에 최신순)
+        items = routes.rank(self._dl_items(keys[idx][0]), self.my_class)
         best = routes.recommend(items, self.my_class)
         have = self._have_ids()
         my = self.my_class or {}
@@ -695,11 +714,11 @@ class PanelApp:
                  (f" · {role}" if role else "")
         else:
             me = "내 직업: 아직 못 읽었습니다 (접속한 뒤 잠시 기다리세요)"
-        lines = [me, "추천: 하나뿐이면 그것, 아니면 내 직업 → 같은 역할(탱/딜/힐) → 전체 순으로 "
-                     f"{routes.MIN_RUNS}판 이상 돈 것 중 성공률이 가장 높은 것"]
+        lines = [me, f"좋은 순서: 내 직업 → 같은 역할(탱/딜/힐) → 전체 성공률 ({routes.MIN_RUNS}판 이상 돈 것). "
+                     "기록이 적은 것은 아래에 최신순. 맨 위가 추천(★)입니다."]
         if self.dl_note:
             lines.append(self.dl_note[:120])
-        return {"title": "웨이포인트 받기", "lines": lines, "rows": self._dl_rows()}
+        return {"title": "웨이포인트 저장소", "lines": lines, "rows": self._dl_rows()}
 
     def start(self) -> None:
         if self.running():
@@ -710,7 +729,7 @@ class PanelApp:
         s = self.settings
         self._fix_selection()
         if not self.has_route(s.dungeon, s.difficulty):
-            self.tell("이 던전의 웨이포인트가 없습니다. 받기 창에서 받거나 '녹화' 탭에서 녹화하세요.")
+            self.tell("이 던전의 웨이포인트가 없습니다. 웨이포인트 저장소에서 받거나 '녹화' 탭에서 녹화하세요.")
             return
         self.stats = None
         self.notice = ""
@@ -785,7 +804,7 @@ class PanelApp:
                 "tabs": [
                     {"name": "실행", "rows": self._member_rows()},
                     {"name": "녹화", "rows": self._record_rows(busy or self.member_running())},
-                    {"name": "공유", "rows": self._share_rows()},
+                    {"name": "내 웨이포인트", "rows": self._share_rows()},
                 ],
                 "log": [],
                 "window": self._dl_window(),
@@ -799,7 +818,7 @@ class PanelApp:
             "tabs": [
                 {"name": "실행", "rows": self._run_rows(busy)},
                 {"name": "녹화", "rows": self._record_rows(busy)},
-                {"name": "공유", "rows": self._share_rows()},
+                {"name": "내 웨이포인트", "rows": self._share_rows()},
             ],
             "log": [],
             "window": self._dl_window(),
@@ -839,8 +858,8 @@ class PanelApp:
                          "index": have.index(s.difficulty) if s.difficulty in have else -1})
         else:
             rows.append({"label": "난이도", "kind": "text",
-                         "text": "웨이포인트가 없습니다 (받기 창에서 받거나 '녹화' 탭에서 녹화)"})
-            rows.append({"id": "win_open", "kind": "button", "text": "웨이포인트 받기 창 열기"})
+                         "text": "웨이포인트가 없습니다 (저장소에서 받거나 '녹화' 탭에서 녹화)"})
+            rows.append({"id": "win_open", "kind": "button", "text": "웨이포인트 저장소 열기"})
         if have and s.difficulty == "Master":
             levels = self._levels(s.dungeon)
             # 1인/2인으로 못 들어가는 단계는 3~5인 파티여야 들어간다. 고를 때 보이게 적어 둔다.
