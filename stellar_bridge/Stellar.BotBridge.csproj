@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="$(MSBuildThisFileDirectory)Local.props" Condition="Exists('$(MSBuildThisFileDirectory)Local.props')" />
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <!-- CS8632/CS8765: vendored file uses nullable annotations loosely. NETSDK1138: net6.0 is what the game's
+         bundled runtime is, regardless of its support status. -->
+    <NoWarn>CS8632;CS8765;NETSDK1138</NoWarn>
+    <RootNamespace>Stellar.BotBridge</RootNamespace>
+    <AssemblyName>Stellar.BotBridge</AssemblyName>
+    <Version>0.6.0</Version>
+    <Deterministic>true</Deterministic>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Match the installed framework (BepInEx/LogOutput.log: "Stellar Framework v2.20.0 loaded"). -->
+    <PackageReference Include="Stellar.Abstractions"       Version="2.20.0" />
+    <PackageReference Include="Stellar.Plugin.InteropRefs" Version="2.20.0" />
+  </ItemGroup>
+
+  <!-- Deploy is opt-in: `dotnet build -c Release -p:Deploy=true`. A plain build never touches the game folder. -->
+  <Target Name="DeployPlugin" AfterTargets="Build" Condition="'$(Deploy)' == 'true' And '$(GameInstallDir)' != ''">
+    <Copy SourceFiles="$(OutputPath)$(AssemblyName).dll" DestinationFolder="$(GameInstallDir)\stellar\plugins\botbridge\" />
+    <Message Importance="high" Text="Deployed to $(GameInstallDir)\stellar\plugins\botbridge\" />
+  </Target>
+</Project>

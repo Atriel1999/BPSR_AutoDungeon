@@ -1,0 +1,91 @@
+{
+  "metadata": {
+    "recorded_at": "2026-01-07T00:00:00.000000",
+    "total_waypoints": 10,
+    "recording_type": "manual_waypoints",
+    "dungeon": "IllusoryMoonveilWilds",
+    "difficulty": "Normal"
+  },
+  "positions": [
+    {
+      "timestamp": 1234567890.0,
+      "waypoint_number": 1,
+      "x": 0.0,
+      "y": 100.0,
+      "z": 0.0,
+      "map": "IllusoryMoonveilWilds"
+    },
+    {
+      "timestamp": 1234567892.0,
+      "waypoint_number": 2,
+      "x": 5.0,
+      "y": 100.0,
+      "z": 5.0,
+      "map": "IllusoryMoonveilWilds"
+    },
+    {
+      "timestamp": 1234567894.0,
+      "waypoint_number": 3,
+      "x": 10.0,
+      "y": 100.0,
+      "z": 10.0,
+      "map": "IllusoryMoonveilWilds"
+    },
+    {
+      "timestamp": 1234567896.0,
+      "waypoint_number": 4,
+      "x": 15.0,
+      "y": 100.0,
+      "z": 15.0,
+      "map": "IllusoryMoonveilWilds"
+    },
+    {
+      "timestamp": 1234567898.0,
+      "waypoint_number": 5,
+      "x": 20.0,
+      "y": 100.0,
+      "z": 20.0,
+      "map": "IllusoryMoonveilWilds"
+    },
+    {
+      "timestamp": 1234567900.0,
+      "waypoint_number": 6,
+      "x": 25.0,
+      "y": 100.0,
+      "z": 25.0,
+      "map": "IllusoryMoonveilWilds"
+    },
+    {
+      "timestamp": 1234567902.0,
+      "waypoint_number": 7,
+      "x": 30.0,
+      "y": 100.0,
+      "z": 30.0,
+      "map": "IllusoryMoonveilWilds"
+    },
+    {
+      "timestamp": 1234567904.0,
+      "waypoint_number": 8,
+      "x": 35.0,
+      "y": 100.0,
+      "z": 35.0,
+      "map": "IllusoryMoonveilWilds"
+    },
+    {
+      "timestamp": 1234567906.0,
+      "waypoint_number": 9,
+      "x": 40.0,
+      "y": 100.0,
+      "z": 40.0,
+      "map": "IllusoryMoonveilWilds"
+    },
+    {
+      "timestamp": 1234567908.0,
+      "waypoint_number": 10,
+      "x": 45.0,
+      "y": 100.0,
+      "z": 45.0,
+      "map": "IllusoryMoonveilWilds"
+    }
+  ]
+}

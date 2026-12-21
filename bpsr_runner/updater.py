@@ -1,0 +1,154 @@
+"""프로그램 자동 업데이트 (GitHub 릴리스).
+
+릴리스에 AutoDungeon_update.zip 이 붙어 있다. 안에는 manifest.json 과 바꿀 파일들이 있다:
+
+    manifest.json   {"version": "0.2.0", "plugin": "0.6.0"}
+    bpsr_runner/ ... pic/ ... waypoints/ ... *.bat ... stellar_bridge/bin/Release/Stellar.BotBridge.dll
+
+받는 쪽 규칙:
+  - settings.json, calibration.json (이 PC의 설정)은 zip 에 없고, 있어도 쓰지 않는다.
+  - dungeon_ids.json, boss_points.json (돌면서 배운 것)과 waypoints 의 파일은 이 PC에 없을 때만 넣는다.
+    새 던전 경로는 들어오고, 내가 녹화한 것은 덮이지 않는다.
+  - 게임 안 플러그인 DLL 은 manifest 의 plugin 이 지금 게임에 올라온 것보다 높을 때만 바꾼다.
+    게임이 켜져 있어 잠겨 있으면 옛 파일 이름을 바꿔 두고 새 파일을 넣는다 (게임을 다시 켜면 적용).
+  - 다 넣으면 봇 프로그램을 다시 켠다 (게임은 그대로).
+"""
+
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import zipfile
+from typing import Optional, Tuple
+
+import requests
+
+REPO = "Atriel1999/BPSR_AutoDungeon"
+ASSET = "AutoDungeon_update.zip"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TIMEOUT = 20
+
+NEVER = {"bpsr_runner/settings.json", "bpsr_runner/calibration.json", "game_dir.txt"}
+KEEP_IF_PRESENT = {"bpsr_runner/dungeon_ids.json", "bpsr_runner/boss_points.json"}
+DLL = "stellar_bridge/bin/Release/Stellar.BotBridge.dll"
+
+
+def _ver(text: str) -> tuple:
+    out = []
+    for part in str(text).lstrip("vV").split("."):
+        try:
+            out.append(int(part))
+        except ValueError:
+            out.append(0)
+    return tuple(out)
+
+
+def newer(a: str, b: str) -> bool:
+    """a 가 b 보다 높은 버전인가."""
+    return _ver(a) > _ver(b)
+
+
+def check() -> Optional[Tuple[str, str]]:
+    """(새 버전, zip 주소). 새 버전이 없으면 None. 연결이 안 되면 예외."""
+    from . import __version__
+    r = requests.get(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=TIMEOUT,
+                     headers={"Accept": "application/vnd.github+json"})
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    data = r.json()
+    tag = str(data.get("tag_name", "")).lstrip("vV")
+    if not tag or not newer(tag, __version__):
+        return None
+    for a in data.get("assets", []):
+        if a.get("name") == ASSET:
+            return tag, str(a.get("browser_download_url"))
+    return None
+
+
+def _game_plugin_dir() -> str:
+    try:
+        with open(os.path.join(ROOT, "game_dir.txt"), encoding="utf-8") as f:
+            game = f.read().strip()
+    except OSError:
+        return ""
+    path = os.path.join(game, "stellar", "plugins", "botbridge")
+    return path if os.path.isdir(path) else ""
+
+
+def _put_dll(data: bytes) -> str:
+    target_dir = _game_plugin_dir()
+    if not target_dir:
+        return " (게임 폴더를 몰라 플러그인은 못 바꿨습니다 - install_plugin.bat 을 실행하세요)"
+    target = os.path.join(target_dir, "Stellar.BotBridge.dll")
+    tmp = target + ".new"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    try:
+        os.replace(tmp, target)
+        return " · 게임 안 플러그인도 바꿨습니다 (게임을 다시 켜면 적용)"
+    except PermissionError:
+        pass
+    # 게임이 쥐고 있는 파일은 지우거나 덮을 수 없지만 이름은 바꿀 수 있다.
+    old = target + ".old"
+    try:
+        if os.path.exists(old):
+            os.remove(old)
+    except OSError:
+        old = target + f".old{os.getpid()}"
+    try:
+        os.replace(target, old)
+        os.replace(tmp, target)
+        return " · 게임 안 플러그인도 바꿨습니다 (게임을 다시 켜면 적용)"
+    except OSError as e:
+        return f" (플러그인은 못 바꿨습니다: {e} - 게임을 끄고 install_plugin.bat 을 실행하세요)"
+
+
+def apply(url: str, plugin_now: str) -> str:
+    """zip 을 받아 넣는다. 사용자에게 보여줄 한 줄을 돌려준다. 실패하면 예외."""
+    r = requests.get(url, timeout=120)
+    r.raise_for_status()
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    names = set(z.namelist())
+    if "manifest.json" not in names or "bpsr_runner/__init__.py" not in names:
+        raise ValueError("업데이트 파일이 올바르지 않습니다")
+    manifest = json.loads(z.read("manifest.json").decode("utf-8"))
+    root = os.path.realpath(ROOT)
+    added = 0
+    for name in sorted(names):
+        if name.endswith("/") or name == "manifest.json" or name in NEVER:
+            continue
+        dest = os.path.realpath(os.path.join(ROOT, name))
+        if not dest.startswith(root + os.sep):
+            continue                    # 폴더 밖으로 나가는 이름은 무시
+        keep = name in KEEP_IF_PRESENT or (name.startswith("waypoints/") and name.count("/") == 1)
+        if keep and os.path.exists(dest):
+            continue
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        tmp = dest + ".upd"
+        with open(tmp, "wb") as f:
+            f.write(z.read(name))
+        os.replace(tmp, dest)
+        if name.startswith("waypoints/"):
+            added += 1
+    note = f"v{manifest.get('version', '?')} 로 업데이트했습니다"
+    if added:
+        note += f" · 새 경로 {added}개"
+    if DLL in names and newer(str(manifest.get("plugin", "0")), plugin_now):
+        note += _put_dll(z.read(DLL))
+    shutil.rmtree(os.path.join(ROOT, "bpsr_runner", "__pycache__"), ignore_errors=True)
+    return note
+
+
+def relaunch(port: Optional[int], parent: Optional[int]) -> None:
+    """봇 프로그램을 새로 켠다. 부른 쪽은 곧바로 끝나야 한다 (한 게임에 하나만 붙는다)."""
+    args = [sys.executable, "-m", "bpsr_runner.agent"]
+    if port:
+        args += ["--port", str(port)]
+    if parent:
+        args += ["--parent", str(parent)]
+    subprocess.Popen(args, cwd=ROOT, creationflags=0x08000000 | 0x00000200,   # 창 없이, 따로
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     close_fds=True)

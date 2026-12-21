@@ -1,0 +1,841 @@
+-- 봇이 게임에 시키는 동작들. 키/마우스 대신 게임 자신의 함수를 부른다.
+--
+-- 이 파일은 통째로 한 번 실행되어 전역 __bb_act 테이블을 만든다. 그 뒤 봇은
+-- "return __bb_act.leave()" 처럼 짧은 호출만 보낸다. (게임을 껐다 켜면 사라지므로
+-- 봇은 호출 전에 테이블이 있는지 보고 없으면 다시 올린다.)
+--
+-- 각 함수가 부르는 게임 함수와 넘기는 값은 추측이 아니라, 사람이 직접 했을 때 게임이
+-- 실제로 부른 것을 기록해서 그대로 옮긴 것이다 (2026-10-10, 침식·티나 노멀 1인):
+--   입장      hero_dungeon_main_vm.AsyncStartEnterDungeon(1631, nil, <cancelSource>, 1, 0, 0)
+--   던전 시작 hero_dungeon_main_vm.AsyncStartPlayingDungeon(<cancelSource>, false)
+--   나가기    world_proxy.LeaveScene(<token>)
+--   자동전투  PlayerEnt:SetLuaAttr(LocalAttr.EAutoBattleSwitch, bool) + AutoBattleChange 이벤트
+--   스킵      컷신 화면의 스킵 버튼 컴포넌트 :doSkip()
+--
+-- 서버에 요청을 보내는 함수(Async...)는 게임 규칙대로 코루틴 안에서 불러야 한다.
+-- 그래서 "시작만 시키고 바로 돌아온다". 됐는지는 봇이 게임 상태로 확인한다.
+
+local A = {}
+A.version = 32
+
+local function vm(name) return package.loaded["ui.view_model." .. name] end
+
+-- 게임의 비동기 함수를 게임 방식(코루틴 + 취소 소스)으로 시작한다.
+local function start(fn)
+  local src = Z.CancelSource.Rent()
+  Z.CoroUtil.create_coro_xpcall(function() fn(src) end)()
+end
+
+-- 던전 입장. 극한 공간 창에서 난이도/인원을 고르고 '던전 입장'을 누른 것과 같다.
+--   dungeonId   던전+난이도마다 다르다 (던전 안의 scene 번호와 같다)
+--   selectType  1 = 1인/2인
+--   masterDiff  마스터 도전 난이도 (노멀/하드는 0). 마스터는 단계마다 id가 따로 있지
+--               않고 이 값으로 고른다 (기록: 마스터 6 = (6565, nil, src, 1, 0, 6))
+function A.enter(dungeonId, selectType, masterDiff)
+  local hero = vm("hero_dungeon_main_vm")
+  if hero == nil then return "no vm" end
+  start(function(src) hero.AsyncStartEnterDungeon(dungeonId, nil, src, selectType, 0, masterDiff) end)
+  return "started"
+end
+
+-- 던전 안에서 시작 장치를 조사하고 '던전 오픈'을 누른 것과 같다. 파티장만 된다.
+function A.start_dungeon()
+  local hero = vm("hero_dungeon_main_vm")
+  if hero == nil then return "no vm" end
+  start(function(src) hero.AsyncStartPlayingDungeon(src, false) end)
+  return "started"
+end
+
+-- 던전에서 나간다. 결산 창의 '나가기'와 '다음 단계'가 둘 다 이 요청으로 끝난다.
+function A.leave()
+  local wp = require("zproxy.world_proxy")
+  start(function(src) wp.LeaveScene(src:CreateToken()) end)
+  return "started"
+end
+
+-- 파티원: 파티장이 입장을 눌러서 확인 창이 떠 있는가. "1" / "0".
+-- 그 창은 team_enter 라는 화면이다 (team_enter_vm.OpenEnterView 가 여는 것).
+-- 던전 허브(Stellar.DungeonHub) 플러그인은 그 화면이 열리는 것을 막고 자기 창을 대신 띄운다.
+-- 그때는 확인이 Z.UIMgr.__stellarDC 에 있다 (open = 떠 있음). 답하는 방법은 같다.
+function A.join_pending()
+  local names = Z.UIMgr:GetAllActiveViewNames()
+  for name in string.gmatch(tostring(names), "[^\r\n]+") do
+    if name == "team_enter" then return "1" end
+  end
+  local hub = rawget(Z.UIMgr, "__stellarDC")
+  if type(hub) == "table" and hub.open == true and hub.native ~= true then return "1" end
+  return "0"
+end
+
+-- 파티원: 지금 떠 있는 입장 확인을 자동 수락 플러그인(Stellar.AutoAccept)이 이미 받았는가. "1" / "0".
+-- 그 플러그인은 확인 창을 처음 본 순간 __aa_seen 에 시각을 적고 __aa_done 을 false 로 두었다가,
+-- 답을 보내면 __aa_done 을 true 로 바꾼다 (창이 닫히면 __aa_seen 을 지운다).
+-- 같은 확인에 수락이 두 번 가면 서버가 그것을 다른 파티원의 수락으로 세는 것으로 보여서
+-- (2026-10-14 기록), 둘이 함께 있으면 플러그인 쪽만 보낸다.
+function A.join_handled()
+  if rawget(_G, "__aa_seen") ~= nil and rawget(_G, "__aa_done") == true then return "1" end
+  return "0"
+end
+
+-- 파티원: 파티장이 입장을 눌렀을 때 뜨는 확인에 답한다.
+-- (게임의 team_enter_vm.AsyncReplyJoinActivity(agree, cancelToken) -> ReplyJoinActivity({isAgree}))
+function A.reply_join(agree)
+  local team = vm("team_enter_vm")
+  if team == nil then return "no vm" end
+  start(function(src) team.AsyncReplyJoinActivity(agree, src:CreateToken()) end)
+  return "started"
+end
+
+-- 파티 설명 (파티 정보와 파티 찾기에 나오는 글). 게임이 파티원 모두에게 알려주는 값이라,
+-- 파티장 봇이 여기에 표시를 달아 "이 판은 오토던전으로 돌린다"는 것을 파티원 봇에게 알린다
+-- (party_signal.py). 돌려주는 값: "<내가 파티장 0/1>|<파티 중 0/1>|<설명>"
+function A.team_desc()
+  local team = Z.VMMgr.GetVM("team")
+  if not team.CheckIsInTeam() then return "0|0|" end
+  local base = Z.DataMgr.Get("team_data").TeamInfo.baseInfo
+  return (team.GetYouIsLeader() and "1" or "0") .. "|1|" .. tostring(base.desc or "")
+end
+
+-- 파티 설명을 바꾼다. 파티장만 된다. 목표, 공개 여부, 자동 매칭, 가입 조건은 지금 값 그대로
+-- 다시 보낸다 (게임의 파티 설정 창이 '확인'을 누를 때 하는 것과 같은 요청이다:
+-- team_vm.AsyncSetTeamTargetInfo(targetId, desc, autoMatch, show, joinCondition, token)).
+function A.team_desc_set(desc)
+  local team = Z.VMMgr.GetVM("team")
+  if not team.CheckIsInTeam() then return "no_team" end
+  if not team.GetYouIsLeader() then return "not_leader" end
+  local base = Z.DataMgr.Get("team_data").TeamInfo.baseInfo
+  if tostring(base.desc or "") == desc then return "same" end
+  local cond = {}
+  cond[Z.PbEnum("ETeamJoinCondition", "ETeamJoinConditionAbilityScore")] = base.fightPoint or 0
+  cond[Z.PbEnum("ETeamJoinCondition", "ETeamJoinConditionSeasonAbilityScore")] = base.seasonStrength or 0
+  start(function(src)
+    team.AsyncSetTeamTargetInfo(base.targetId, desc, base.autoMatch, base.hallShow, cond, src:CreateToken())
+  end)
+  return "started"
+end
+
+-- 파티 정보를 서버에서 다시 받아온다 (설명이 방금 바뀌었는데 아직 안 온 경우를 위해).
+function A.team_refresh()
+  local team = Z.VMMgr.GetVM("team")
+  if not team.CheckIsInTeam() then return "no_team" end
+  start(function(src) team.AsyncGetTeamInfo(src:CreateToken()) end)
+  return "started"
+end
+
+-- 자동전투의 현재 상태. "true" / "false", 알 수 없으면 "".
+-- 게임이 스스로 쓰는 판정(GetLuaAutoBattle)을 그대로 읽는다.
+function A.auto_battle_state()
+  local ent = Z.EntityMgr.PlayerEnt
+  if ent == nil then return "" end
+  return tostring(ent:GetLuaAutoBattle() == true)
+end
+
+-- 봇이 자동전투를 켜 둔 동안 true. 아래의 가드가 이 값을 본다.
+A.keep_auto = false
+
+-- 스킬 버튼 화면(fighterbtns_view)의 refreshAutoBattleSwitch 는 PC 에서 '자동전투 버튼'
+-- 설정(E.SettingID.AutoBattle)이 꺼져 있으면 EAutoBattleSwitch 를 false 로 되돌리고
+-- StopPlayerAIBattle 을 부른다. 그리고 이 함수는 버프가 바뀔 때마다(onBuffChange) 불린다.
+-- 그래서 던전에서는 켠 값이 1초도 못 버틴다 (마을에서는 버프 변화가 없어 유지됐다).
+--
+-- 봇이 켜 둔 동안에는 그 새로고침을 건너뛰게 한다. keep_auto 가 false 면 원래 함수가
+-- 그대로 돈다. 원본은 전역에 한 번만 보관해서, 이 파일이 다시 실행돼도 껍데기 위에
+-- 껍데기를 씌우지 않는다.
+local function install_guard()
+  local cls = package.loaded["ui.view.fighterbtns_view"]
+  if type(cls) ~= "table" then return false end
+  local orig = rawget(_G, "__bb_refresh_orig")
+  if orig == nil then
+    orig = cls.refreshAutoBattleSwitch
+    if type(orig) ~= "function" then return false end
+    rawset(_G, "__bb_refresh_orig", orig)
+  end
+  cls.refreshAutoBattleSwitch = function(self, ...)
+    local act = rawget(_G, "__bb_act")
+    if act ~= nil and act.keep_auto then return end
+    return orig(self, ...)
+  end
+  return true
+end
+
+-- 자동전투를 켜거나 끈다. H 키는 누를 때마다 뒤집히는 토글이라 지금 상태를 모르면
+-- 한 번 더 눌러 꺼버릴 수 있다. 여기서는 원하는 상태를 직접 지정한다.
+-- 바뀐 뒤의 상태를 돌려준다 (값이 반영되는 데 한 프레임이 걸려서, 방금 바꾼 경우
+-- 이 반환값은 아직 예전 상태일 수 있다. 잠깐 뒤에 auto_battle_state 로 확인할 것).
+--
+-- AutoBattleChange 이벤트는 일부러 보내지 않는다. 그 이벤트도 위의 새로고침을 부른다.
+function A.auto_battle(want)
+  local ent = Z.EntityMgr.PlayerEnt
+  if ent == nil then return "" end
+  A.keep_auto = want and install_guard()
+  local attr = ent:GetLuaAttr(Z.LocalAttr.EAutoBattleSwitch)
+  local switch = attr ~= nil and attr.Value == true
+  if switch ~= want or (ent:GetLuaAutoBattle() == true) ~= want then
+    ent:SetLuaAttr(Z.LocalAttr.EAutoBattleSwitch, want)
+    if not want then
+      pcall(function() Panda.ZGame.ZBattleUtils.StopPlayerAIBattle() end)
+    end
+  end
+  return A.auto_battle_state()
+end
+
+-- 점프 버튼을 누르거나 뗀다. 게임의 점프 입력은 '눌림/뗌' 두 단계다.
+-- 누르기만 하고 떼지 않으면 누르고 있는 것으로 처리되어 계속 떠오른다 (실제로 8m 가까이
+-- 올라갔다). 그래서 반드시 짝을 맞춰 부른다 — 봇 쪽 jump() 가 누르고, 잠깐 뒤 뗀다.
+function A.jump_button(pressed)
+  Z.PlayerInputController:Jump(pressed)
+  return "ok"
+end
+
+-- 부유(Flow)를 시작한다 - PC 의 Q (2단 점프 후 공중에서 호출).
+function A.flow_start()
+  Z.PlayerInputController:Flow(true)
+  return "ok"
+end
+
+-- 팬텀 대시(E)를 시작/종료한다 - PC 의 E (환경 공명 능력2).
+function A.phantom_dash(on)
+  Z.PlayerInputController:Glide(on ~= false)
+  return "ok"
+end
+
+-- 부유(Flow)를 끝내고 내려온다 - PC 의 Q. 화면의 부유 버튼(ui.player_ctrl_btns.flow_ctrl_btn)이
+-- 부유 중에 눌리면 부르는 것과 같다: PlayerInputController:Flow(false). 부유 중이 아니면 아무것도 안 한다.
+function A.flow_exit()
+  local st = Z.EntityMgr.PlayerEnt:GetLuaLocalAttrState()
+  if st ~= Z.PbEnum("EActorState", "ActorStateFlow") then return "not_flow" end
+  Z.PlayerInputController:Flow(false)
+  return "ok"
+end
+
+-- 대시 버튼(PC 의 Shift / 우클릭)을 누르거나 뗀다. 화면의 대시 버튼이 부르는 것과 같다.
+-- 걷는 중에 한 번 눌렀다 떼면 대시한 뒤 달리기 모드가 되어, 멈출 때까지 빨리 달린다
+-- (실측: 초당 4.1 -> 6.0). 점프처럼 '눌림/뗌' 두 단계라 짝을 맞춰 부른다.
+function A.rush_button(pressed)
+  Z.PlayerInputController:Rush(pressed)
+  return "ok"
+end
+
+-- 녹화 중 점프 잡기. 매 프레임 캐릭터 상태를 보다가 '점프'로 바뀌는 순간의 위치를 쌓아 둔다.
+-- 공중에서 한 번 더 누르면 낙하(14)에서 다시 점프(3)로 바뀌므로 2단 점프도 잡힌다 (실측).
+-- 봇 프로그램이 녹화하는 동안 rec_jumps_take() 로 가져간다.
+local REC_TIMER = "__bb_rec_jump"
+
+function A.rec_jumps_start()
+  rawset(_G, "__bb_rec_jumps", {})
+  local jump = Z.PbEnum("EActorState", "ActorStateJump")
+  local flow = Z.PbEnum("EActorState", "ActorStateFlow")
+  local last = -1
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(REC_TIMER) end)
+  Z.GlobalTimerMgr:StartFrameTimer(REC_TIMER, function()
+    pcall(function()
+      local ent = Z.EntityMgr.PlayerEnt
+      if ent == nil then return end
+      local st = ent:GetLuaLocalAttrState()
+      if (st == jump and last ~= jump) or (st == flow and last ~= flow) then
+        local p = ent:GetLocalAttrVirtualPos()
+        local x, y, z = p.x or p[1], p.y or p[2], p.z or p[3]
+        local kind = (st == flow) and "flow" or "jump"
+        local q = rawget(_G, "__bb_rec_jumps")
+        if q ~= nil and #q < 50 then q[#q + 1] = string.format("%.3f,%.3f,%.3f,%s", x, y, z, kind) end
+      end
+      last = st
+    end)
+  end, 1, -1)
+  return "ok"
+end
+
+-- 정해 둔 자리에서 게임이 직접 뛴다. 매 프레임 캐릭터 위치를 보다가 (x, z) 의 r 안에 들거나,
+-- pass_r 안까지 왔다가 멀어지기 시작하면(옆으로 스쳐 지나감) 점프를 누르고 몇 프레임 뒤 뗀다.
+-- 봇 프로그램이 위치를 확인하는 간격(0.2~0.3초)으로는 달리기 속도(초당 6m)에서 1.5m 씩 움직여서
+-- 점프 지점에 닿아 이동 명령이 멈춘 뒤에야 뛰었다 (서면 달리기 모드가 풀려 짧게 뛰고 떨어졌다).
+-- 땅에 있을 때만 뛴다. 착지하자마자 다시 뛰는 자리(녹화한 사람이 연달아 뛴 곳)는 앞 점프에서
+-- 내려오는 중에 이미 그 자리에 들어오는데, 그때 누르면 2단 점프로 써 버리고 착지한 뒤에는 뛰지 않아
+-- 발판 밖으로 달려 나갔다 (거울 속의 심판 35·38·52·55번). 공중에서 자리에 들어왔으면 착지하는 프레임에 뛴다.
+-- 상태: __bb_jump_at = "armed" / "done" / "expired" (ttl 프레임 안에 못 닿음) / "cancel"
+local JUMP_TIMER = "__bb_jump_at"
+local AIR_STATES = { [3] = true, [14] = true, [16] = true, [17] = true, [18] = true }   -- 점프, 낙하, 부유, 활공, 벽 타기 (EActorState)
+local FLIGHT_TIMER = "__bb_flight"
+local FLOW_SEQ_TIMER = "__bb_flow_seq"
+local EXTRA_SKILL_TIMER = "__bb_extra_skill"
+
+-- 뛴 뒤 착지할 때까지 지켜본다. 낙하(14) 중에 rescue_y 아래로 내려갔는데 아직 땅을 못 밟았으면
+-- (거리가 모자라 발판 옆으로 떨어지는 중) 공중에서 한 번 더 뛴다 - 2단 점프. 평지 실측: 달리며 한 번
+-- 4.5~6m, 2단 9.1m. 착지하면 __bb_flight = "landed|뛴 자리에서 거리|2단 점프 횟수".
+local function watch_flight(sx, sz, rescue_y)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(FLIGHT_TIMER) end)
+  rawset(_G, "__bb_flight", "air")
+  local frames, seen_air, rescued, release_in = 0, false, 0, nil
+  Z.GlobalTimerMgr:StartFrameTimer(FLIGHT_TIMER, function()
+    local ok = pcall(function()
+      frames = frames + 1
+      if release_in ~= nil then
+        release_in = release_in - 1
+        if release_in <= 0 then release_in = nil Z.PlayerInputController:Jump(false) end
+        return
+      end
+      local ent = Z.EntityMgr.PlayerEnt
+      local st = ent:GetLuaLocalAttrState()
+      local p = ent:GetLocalAttrVirtualPos()
+      local px, py, pz = p.x or p[1], p.y or p[2], p.z or p[3]
+      if AIR_STATES[st] then
+        seen_air = true
+        if st == 14 and rescued == 0 and rescue_y ~= nil and py < rescue_y then
+          Z.PlayerInputController:Jump(true)
+          release_in = 5
+          rescued = 1
+        end
+      elseif seen_air or frames > 30 then
+        local dx, dz = px - sx, pz - sz
+        rawset(_G, "__bb_flight", string.format("landed|%.1f|%d", math.sqrt(dx * dx + dz * dz), rescued))
+        Z.GlobalTimerMgr:StopFrameTimer(FLIGHT_TIMER)
+        return
+      end
+      if frames > 240 then
+        rawset(_G, "__bb_flight", "lost|0|" .. rescued)
+        Z.GlobalTimerMgr:StopFrameTimer(FLIGHT_TIMER)
+      end
+    end)
+    if not ok and release_in ~= nil then
+      pcall(function() Z.PlayerInputController:Jump(false) end)
+      release_in = nil
+    end
+  end, 1, -1)
+end
+
+function A.flight_state()
+  return tostring(rawget(_G, "__bb_flight") or "")
+end
+
+function A.jump_at(x, z, r, pass_r, ttl_frames, rescue_y)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER) end)
+  rawset(_G, "__bb_jump_at", "armed")
+  local best, frames, release_in = 1e9, 0, nil
+  Z.GlobalTimerMgr:StartFrameTimer(JUMP_TIMER, function()
+    local ok = pcall(function()
+      frames = frames + 1
+      if release_in ~= nil then
+        release_in = release_in - 1
+        if release_in <= 0 then
+          release_in = nil
+          Z.PlayerInputController:Jump(false)
+          rawset(_G, "__bb_jump_at", "done")
+          Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER)
+        end
+        return
+      end
+      if frames > ttl_frames then
+        rawset(_G, "__bb_jump_at", "expired")
+        Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER)
+        return
+      end
+      local ent = Z.EntityMgr.PlayerEnt
+      local p = ent:GetLocalAttrVirtualPos()
+      local dx, dz = (p.x or p[1]) - x, (p.z or p[3]) - z
+      local d = math.sqrt(dx * dx + dz * dz)
+      local st = ent:GetLuaLocalAttrState()
+      local air = AIR_STATES[st] == true
+      local edge_fall = (st == 14 and best <= pass_r and d > best + 0.15)
+      if (not air or edge_fall) and (d <= r or (best <= pass_r and d > best + 0.15)) then
+        Z.PlayerInputController:Jump(true)
+        release_in = 5
+        rawset(_G, "__bb_jump_d", d)
+        watch_flight(p.x or p[1], p.z or p[3], rescue_y)
+      end
+      if d < best then best = d end
+    end)
+    if not ok and release_in ~= nil then
+      pcall(function() Z.PlayerInputController:Jump(false) end)
+      release_in = nil
+    end
+  end, 1, -1)
+  return "ok"
+end
+
+-- 1단 점프 직후 2단 점프 -> 부유(Q) 를 순서대로 실행한다.
+local function start_flow_seq()
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(FLOW_SEQ_TIMER) end)
+  local flow_state = Z.PbEnum("EActorState", "ActorStateFlow")
+  local f, rel = 0, nil
+  Z.GlobalTimerMgr:StartFrameTimer(FLOW_SEQ_TIMER, function()
+    local ok = pcall(function()
+      f = f + 1
+      if rel ~= nil then
+        rel = rel - 1
+        if rel <= 0 then rel = nil Z.PlayerInputController:Jump(false) end
+        return
+      end
+      local ent = Z.EntityMgr.PlayerEnt
+      local st = ent and ent:GetLuaLocalAttrState() or 0
+      if st == flow_state then
+        Z.GlobalTimerMgr:StopFrameTimer(FLOW_SEQ_TIMER)
+        return
+      end
+      if f == 16 then
+        -- 2단 점프
+        Z.PlayerInputController:Jump(true)
+        rel = 5
+      elseif f == 32 or f == 44 then
+        -- 부유(Q) 시작
+        Z.PlayerInputController:Flow(true)
+      elseif f > 60 then
+        Z.GlobalTimerMgr:StopFrameTimer(FLOW_SEQ_TIMER)
+      end
+    end)
+    if not ok and rel ~= nil then
+      pcall(function() Z.PlayerInputController:Jump(false) end)
+      rel = nil
+    end
+  end, 1, -1)
+end
+
+-- (x, z) 에서 2단 점프 후 부유(Q)를 실행한다. jump_at 과 같은 상태 변수(__bb_jump_at)를 쓴다.
+function A.flow_at(x, z, r, pass_r, ttl_frames)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER) end)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(FLOW_SEQ_TIMER) end)
+  rawset(_G, "__bb_jump_at", "armed")
+  local best, frames, release_in = 1e9, 0, nil
+  Z.GlobalTimerMgr:StartFrameTimer(JUMP_TIMER, function()
+    local ok = pcall(function()
+      frames = frames + 1
+      if release_in ~= nil then
+        release_in = release_in - 1
+        if release_in <= 0 then
+          release_in = nil
+          Z.PlayerInputController:Jump(false)
+          rawset(_G, "__bb_jump_at", "done")
+          Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER)
+          start_flow_seq()
+        end
+        return
+      end
+      if frames > ttl_frames then
+        rawset(_G, "__bb_jump_at", "expired")
+        Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER)
+        return
+      end
+      local ent = Z.EntityMgr.PlayerEnt
+      local p = ent:GetLocalAttrVirtualPos()
+      local dx, dz = (p.x or p[1]) - x, (p.z or p[3]) - z
+      local d = math.sqrt(dx * dx + dz * dz)
+      local st = ent:GetLuaLocalAttrState()
+      local air = AIR_STATES[st] == true
+      if d <= r or (best <= pass_r and d > best + 0.15) then
+        if not air then
+          Z.PlayerInputController:Jump(true)
+          release_in = 5
+          rawset(_G, "__bb_jump_d", d)
+        elseif st ~= 16 then
+          -- 이미 낙하 중(공중)에 부유 지점에 닿았으면 바로 부유(Q)를 켠다.
+          Z.PlayerInputController:Flow(true)
+          rawset(_G, "__bb_jump_d", d)
+          rawset(_G, "__bb_jump_at", "done")
+          Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER)
+          return
+        end
+      end
+      if d < best then best = d end
+    end)
+    if not ok and release_in ~= nil then
+      pcall(function() Z.PlayerInputController:Jump(false) end)
+      release_in = nil
+    end
+  end, 1, -1)
+  return "ok"
+end
+
+-- 일반 공격 버튼(슬롯 1)을 누르고 hold 프레임 뒤 뗀다 (공중 낙하 공격 등, 키/마우스 입력 없음). 기본 4프레임.
+function A.normal_attack(hold)
+  Z.PlayerInputController:Attack(1, true)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(EXTRA_SKILL_TIMER) end)
+  local left = tonumber(hold) or 4
+  Z.GlobalTimerMgr:StartFrameTimer(EXTRA_SKILL_TIMER, function()
+    left = left - 1
+    if left <= 0 then
+      pcall(function() Z.PlayerInputController:Attack(1, false) end)
+      Z.GlobalTimerMgr:StopFrameTimer(EXTRA_SKILL_TIMER)
+    end
+  end, 1, -1)
+  return "ok"
+end
+
+-- 추가 스킬(~) 슬롯(ExtraSlot_1..4, Interactive)에 활성화된 스킬이 있으면 바로 사용한다.
+-- force=true 이면 슬롯 조회가 비어도 11(ExtraSlot_1)·111(Interactive)을 직접 눌러준다.
+-- 사용했으면 "<slotId>|<skillId>", 없으면 "".
+function A.use_extra_skill(force)
+  local found_sid, found_sk = nil, 0
+  pcall(function()
+    local slots = Z.ContainerMgr.CharSerialize.slots.slots
+    if slots ~= nil then
+      for _, sid in ipairs({ 11, 12, 13, 14, 111 }) do
+        local info = slots[sid]
+        local sk = info and (info.skillBaseId or info.skillId) or 0
+        if sk and sk ~= 0 then
+          found_sid, found_sk = sid, sk
+          break
+        end
+      end
+    end
+  end)
+  if found_sid == nil then
+    pcall(function()
+      local view = Z.UIMgr:GetView("mainui")
+      local fb = view and view.fighterBtnView
+      if fb and type(fb.slotShow_) == "table" then
+        for _, sid in ipairs({ 11, 12, 13, 14, 111 }) do
+          if fb.slotShow_[sid] == true then
+            found_sid, found_sk = sid, 1
+            break
+          end
+        end
+      end
+    end)
+  end
+  -- 덴벨 방패 '[~] 모두 받아낸다!'(스킬 170130)는 슬롯 10 이다 (플러그인 0.7.0 추적, 2026-12-01: ~ 키 ->
+  -- processAttacks(액션 51) -> Attack(10, true) -> onInputSkill(10, 170130)). 위의 11~14/111 조회에는 안 잡힌다.
+  if found_sid == nil then
+    pcall(function()
+      local sk = Z.SkillDataMgr:TryGetSkillIdBySlotId(10)
+      if sk == 170130 then found_sid, found_sk = 10, sk end
+    end)
+  end
+  local targets = found_sid and { found_sid } or (force and { 10 } or nil)
+  if targets == nil then return "" end
+  for _, sid in ipairs(targets) do
+    pcall(function() Z.PlayerInputController:Attack(sid, true) end)
+  end
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(EXTRA_SKILL_TIMER) end)
+  local left = 3
+  Z.GlobalTimerMgr:StartFrameTimer(EXTRA_SKILL_TIMER, function()
+    left = left - 1
+    if left <= 0 then
+      for _, sid in ipairs(targets) do
+        pcall(function() Z.PlayerInputController:Attack(sid, false) end)
+      end
+      Z.GlobalTimerMgr:StopFrameTimer(EXTRA_SKILL_TIMER)
+    end
+  end, 1, -1)
+  return tostring(found_sid or targets[1]) .. "|" .. tostring(found_sk)
+end
+
+-- 내 버프의 층 수 (없으면 0). 예: 881613 '허식 침식' = 미망・검은 안개 요새 덴벨 보스전의 침식 수치.
+local function buff_layer(buff_id)
+  local n = 0
+  pcall(function()
+    local it = Z.BuffMgr:GetBuffItemMap(Z.EntityMgr.PlayerUuid)[buff_id]
+    if it ~= nil then n = tonumber(it.Layer or it.layer or it.BuffLayer or 0) or 0 end
+  end)
+  return n
+end
+
+function A.buff_layer(buff_id)
+  return tostring(buff_layer(buff_id))
+end
+
+-- 버프 층이 min 이상이 되는 프레임에 F(상호작용)를 누른다. 덴벨 보스전 기둥 정화: 침식이 80 이상일 때 눌러야
+-- 한다 (사용자). 침식은 0.5초쯤마다 3씩 오르고 80 근처에서 금방 떨어져서(실측 77->60, 79->62) 봇이 띄엄띄엄
+-- 확인하면 놓친다 - 그래서 게임이 매 프레임 본다. want_btn 이 0 이 아니면 그 버튼의 F 만 누른다.
+-- 상태: __bb_erosion_press = "armed" / "done|층" / "expired|최고층" / "cancel"
+local EROSION_TIMER = "__bb_erosion_press"
+
+function A.press_on_buff(buff_id, min_layer, want_btn, ttl_frames)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(EROSION_TIMER) end)
+  rawset(_G, "__bb_erosion_press", "armed")
+  local frames, best = 0, 0
+  Z.GlobalTimerMgr:StartFrameTimer(EROSION_TIMER, function()
+    pcall(function()
+      frames = frames + 1
+      local n = buff_layer(buff_id)
+      if n > best then best = n end
+      if frames > ttl_frames then
+        rawset(_G, "__bb_erosion_press", "expired|" .. tostring(best))
+        Z.GlobalTimerMgr:StopFrameTimer(EROSION_TIMER)
+        return
+      end
+      if n < min_layer then return end
+      local data = Z.DataMgr.Get("interaction_data")
+      local list = data and data:GetData() or {}
+      for i = 1, #list do
+        local e = list[i]
+        local uuid, cfg, seat = e:GetUuid(), e:GetInteractionCfgId(), e:GetSeatGroupIndex()
+        if (want_btn == 0 or e:GetReplaceBtnId() == want_btn) and Z.InteractionMgr:CheckCondition(uuid, cfg, seat, false) then
+          Z.InteractionMgr:BeginInteraction(uuid, cfg, e:GetTemplateId(), seat)
+          rawset(_G, "__bb_erosion_press", "done|" .. tostring(n))
+          Z.GlobalTimerMgr:StopFrameTimer(EROSION_TIMER)
+          return
+        end
+      end
+    end)
+  end, 1, -1)
+  return "ok"
+end
+
+function A.press_on_buff_state()
+  return tostring(rawget(_G, "__bb_erosion_press") or "")
+end
+
+function A.press_on_buff_cancel()
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(EROSION_TIMER) end)
+  if rawget(_G, "__bb_erosion_press") == "armed" then rawset(_G, "__bb_erosion_press", "cancel") end
+  return "ok"
+end
+
+function A.jump_at_state()
+  return tostring(rawget(_G, "__bb_jump_at") or "") .. "|" .. tostring(rawget(_G, "__bb_jump_d") or "")
+end
+
+function A.jump_at_cancel()
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER) end)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(FLIGHT_TIMER) end)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(FLOW_SEQ_TIMER) end)
+  pcall(function() Z.PlayerInputController:Jump(false) end)
+  if rawget(_G, "__bb_jump_at") == "armed" then rawset(_G, "__bb_jump_at", "cancel") end
+  return "ok"
+end
+
+-- 쌓인 점프 위치를 가져가고 비운다. "x,y,z;x,y,z" (없으면 "").
+function A.rec_jumps_take()
+  local q = rawget(_G, "__bb_rec_jumps")
+  if q == nil or #q == 0 then return "" end
+  rawset(_G, "__bb_rec_jumps", {})
+  return table.concat(q, ";")
+end
+
+function A.rec_jumps_stop()
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(REC_TIMER) end)
+  rawset(_G, "__bb_rec_jumps", nil)
+  return "ok"
+end
+
+-- 봇이 끝날 때 부른다. 자동전투 상태는 건드리지 않고, 화면의 새로고침만 원래대로 돌게
+-- 하고, 혹시 눌린 채 남은 점프·대시 버튼을 뗀다.
+function A.release()
+  A.keep_auto = false
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER) end)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(FLIGHT_TIMER) end)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(FLOW_SEQ_TIMER) end)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(EXTRA_SKILL_TIMER) end)
+  pcall(function() Z.GlobalTimerMgr:StopFrameTimer(EROSION_TIMER) end)
+  pcall(function() Z.PlayerInputController:Jump(false) end)
+  pcall(function() Z.PlayerInputController:Rush(false) end)
+  return "released"
+end
+
+-- 스킵할 수 있는 컷신/대화가 떠 있으면 스킵한다 ([F]를 길게 눌러 스킵한 것과 같다).
+-- 스킵한 화면의 이름을 돌려준다. 스킵할 것이 없으면 "".
+function A.skip()
+  local names = Z.UIMgr:GetAllActiveViewNames()
+  for name in string.gmatch(tostring(names), "[^\r\n]+") do
+    local ok, done = pcall(function()
+      local view = Z.UIMgr:GetView(name)
+      local com = view and view.quest_task_btn_com_
+      if com and com.getIsAllowSkip and com.doSkip and com:getIsAllowSkip() then
+        com:doSkip()
+        return true
+      end
+      return false
+    end)
+    if ok and done then return name end
+  end
+  return ""
+end
+
+-- 슈퍼 에너지 디저트 (가방 소모품. 먹으면 다음 극한 공간 클리어 보상이 3배).
+--   아이템 1040144, 먹으면 붙는 버프 2010060 (ItemFunctionTable 의 Parameter).
+-- 먹었는지는 '버프가 붙어 있는가'로 확인한다 - 게임이 버프 칸에 보여주는 그것이다.
+local DESSERT_ITEM, DESSERT_BUFF = 1040144, 2010060
+
+-- "가방에 있는 개수|효과가 켜져 있으면 1 아니면 0". 개수를 못 읽으면 -1.
+function A.dessert_state()
+  local count = -1
+  pcall(function() count = vm("items_vm").GetItemTotalCount(DESSERT_ITEM) end)
+  local on = false
+  pcall(function() on = Z.BuffMgr:GetBuffData(Z.EntityMgr.PlayerUuid, DESSERT_BUFF) ~= nil end)
+  return tostring(count) .. "|" .. (on and "1" or "0")
+end
+
+-- 하나 먹는다 (가방에서 고르고 '사용'을 누른 것과 같다). 먹혔는지는 dessert_state 로 확인할 것.
+function A.dessert_use()
+  local items = vm("items_vm")
+  if items == nil then return "no vm" end
+  start(function(src) items.AsyncUseItemSelectBestByConfigId(DESSERT_ITEM, src:CreateToken(), 1) end)
+  return "started"
+end
+
+-- 가방에 있는 아이템 개수 (화폐 포함). 못 읽으면 -1.
+function A.item_count(configId)
+  local items = vm("items_vm")
+  if items == nil then return "-1" end
+  return tostring(items.GetItemTotalCount(configId))
+end
+
+-- 시즌 상점 목록을 서버에서 받아 둔다 (시즌 화면의 '상점' 탭을 연 것과 같다:
+-- shop_vm.AsyncGetShopDataByShopType(E.EShopType.SeasonShop, token)). 결과는 season_shop_list 로 읽는다.
+function A.season_shop_fetch()
+  local shop = vm("shop.shop_vm")
+  if shop == nil then return "no vm" end
+  rawset(_G, "__bb_shop", nil)
+  rawset(_G, "__bb_shop_err", nil)
+  start(function(src)
+    local ok, r = pcall(shop.AsyncGetShopDataByShopType, E.EShopType.SeasonShop, src:CreateToken())
+    if ok then rawset(_G, "__bb_shop", r or {}) else rawset(_G, "__bb_shop_err", tostring(r)) end
+  end)
+  return "started"
+end
+
+-- 받아 둔 시즌 상점에서 이 화폐로 사는 상품들. "wait" = 아직 안 받음, "ERR ..." = 실패.
+-- 항목은 ';' 로, 값은 '|' 로 나눈다: 상품번호|값|제한종류|더 살 수 있는 개수|이름
+-- 제한종류는 E.ESeasonShopRefreshType (0 없음, 2 일간, 3 월간, 4 주간 = 화면의 '이번 주 한정'),
+-- 더 살 수 있는 개수 -1 은 제한 없음.
+function A.season_shop_list(currency)
+  local err = rawget(_G, "__bb_shop_err")
+  if err ~= nil then return "ERR " .. err end
+  local data = rawget(_G, "__bb_shop")
+  if data == nil then return "wait" end
+  local MI = Z.TableMgr.GetTable("MallItemTableMgr")
+  local IT = Z.TableMgr.GetTable("ItemTableMgr")
+  local out = {}
+  for _, page in ipairs(data) do
+    for _, it in ipairs(page.items or {}) do
+      local row = MI.GetRow(it.itemId, true)
+      local cost = row and row.Cost and row.Cost[currency]
+      if cost ~= nil then
+        local name = ""
+        local ir = IT.GetRow(row.ItemId, true)
+        if ir ~= nil then name = tostring(ir.Name) end
+        local kind, can = 0, -1
+        for k, v in pairs(it.buyCount or {}) do
+          local c = v.canBuyCount or -1
+          if c >= 0 and (can < 0 or c < can) then kind, can = k, c end
+        end
+        out[#out + 1] = table.concat({ it.itemId, cost, kind, can, (name:gsub("[|;\n]", " ")) }, "|")
+      end
+    end
+  end
+  return table.concat(out, ";")
+end
+
+-- 시즌 상점에서 산다. 구매 창의 '구매'가 부르는 것과 같다:
+-- shop_vm.AsyncShopBuyItemList({[상품번호] = {buyNum = 개수}}) (2026-11-22 재조형 결정석 1개로 확인).
+-- 요청만 한다 - 샀는지는 화폐 개수로 확인한다.
+function A.shop_buy(mallId, num)
+  local shop = vm("shop.shop_vm")
+  if shop == nil then return "no vm" end
+  start(function(src) shop.AsyncShopBuyItemList({ [mallId] = { buyNum = num } }) end)
+  return "started"
+end
+
+-- 보스바 아래 '다음 패턴' 예고(DBM) 중 지금 보이는 것: "이름=남은초;이름=남은초" (보스바 없으면 "").
+-- 덴벨: '허식 반멸 사역=13' 이 0 이 되면 반쪽 장판 패턴이 온다 (사용자, 2026-12-01). UI 글자만 읽는다.
+function A.boss_dbm()
+  local v = Z.UIMgr:GetView("bossbattle")
+  if not v then return "" end
+  local out = {}
+  for _, n in ipairs({ "binder_sub_1", "binder_sub_2", "binder_sub_3" }) do
+    local ok = pcall(function()
+      local d = v.uiBinder[n].node_dbm
+      for i = 0, d.childCount - 1 do
+        local c = d:GetChild(i)
+        pcall(function()
+          if c:GetComponent("CanvasGroup").alpha < 0.5 then return end
+          local name = c:Find("lab_name"):GetComponent("ZTMPText").text
+          local t = tostring(c:Find("lab_time"):GetComponent("ZTMPText").text)
+          local m, s = string.match(t, "(%d+):(%d+)")
+          local secs = m and (tonumber(m) * 60 + tonumber(s)) or -1
+          out[#out + 1] = tostring(name) .. "=" .. tostring(secs)
+        end)
+      end
+    end)
+    if ok and #out > 0 then break end
+  end
+  return table.concat(out, ";")
+end
+
+-- 보스의 즉사 패턴 예고. 게임이 보스 옆에 '패턴 이름 + 남은 시간'으로 보여주는 것의
+-- 원본 데이터다 (서버가 BossDeadlySkillCD 로 알려주고 monster_data.skillCDData 에 쌓인다).
+-- "서버시각(ms)|항목;항목;..." 을 돌려준다. 항목은 "path=..,beginTime=..,duration=..,..." 꼴.
+-- 표의 모양을 가정하지 않으려고 beginTime 이 들어 있는 표를 3단계까지 찾아서 전부 적는다.
+function A.boss_cd()
+  local now = Z.ServerTime:GetServerTime()
+  local data = Z.DataMgr.Get("monster_data")
+  local out = {}
+  local function walk(t, path, depth)
+    if type(t) ~= "table" or depth > 3 then return end
+    if t.beginTime ~= nil then
+      local parts = { "path=" .. path }
+      for k, v in pairs(t) do
+        local tv = type(v)
+        if tv == "number" or tv == "string" or tv == "boolean" then
+          parts[#parts + 1] = tostring(k) .. "=" .. tostring(v)
+        end
+      end
+      out[#out + 1] = table.concat(parts, ",")
+      return
+    end
+    for k, v in pairs(t) do
+      if type(v) == "table" then walk(v, path .. "/" .. tostring(k), depth + 1) end
+    end
+  end
+  if data ~= nil then walk(data.skillCDData, "", 0) end
+  return tostring(now) .. "|" .. table.concat(out, ";")
+end
+
+-- 보스 스킬 관련 이벤트를 받아 적어둔다 (어떤 값이 언제 오는지 보려는 용도).
+-- 한 번만 건다. 적힌 것은 boss_events() 가 돌려주면서 비운다.
+local function watch_boss_events()
+  if rawget(_G, "__bb_boss_ev") ~= nil then return end
+  local log = {}
+  rawset(_G, "__bb_boss_ev", log)
+  local holder = {}
+  for _, name in ipairs({ "BossDeadlySkillCD", "BossSkillProgress", "BossSkillEnd" }) do
+    pcall(function()
+      local ev = Z.ConstValue[name]
+      if ev == nil then return end
+      Z.EventMgr:Add(ev, function(_, ...)
+        local parts = { tostring(Z.ServerTime:GetServerTime()), name }
+        local n = select("#", ...)
+        for i = 1, math.min(n, 8) do
+          local v = select(i, ...)
+          local tv = type(v)
+          parts[#parts + 1] = (tv == "number" or tv == "string" or tv == "boolean") and tostring(v) or tv
+        end
+        if #log < 200 then log[#log + 1] = table.concat(parts, ",") end
+      end, holder)
+    end)
+  end
+end
+
+function A.boss_events()
+  watch_boss_events()
+  local log = rawget(_G, "__bb_boss_ev")
+  local text = table.concat(log, ";")
+  for i = #log, 1, -1 do log[i] = nil end
+  return text
+end
+
+-- 캐릭터가 쓰러졌을 때 '제자리 부활'(Type=4, 아이템 소모 없음)이 가능하면 바로 요청한다.
+-- 요청을 보냈으면 "<reviveId>|<이름>", 아니면 빈 문자열.
+function A.revive_self()
+  local dvm = vm("dead_vm")
+  if dvm == nil or not dvm.CheckPlayerIsDead() then return "" end
+  local list = dvm.GetCurReviveIdList()
+  if type(list) ~= "table" then return "" end
+  local mgr = Z.TableMgr.GetTable("ReviveTableMgr")
+  if mgr == nil then return "" end
+  for _, id in ipairs(list) do
+    local row = mgr.GetRow(id)
+    if row ~= nil and row.Type == 4 then
+      local consume = row.Consume
+      local free = (consume == nil or #consume == 0)
+      if free and dvm.CheckReviveCount(id, false) then
+        start(function(src) dvm.AsyncRevive(id, src:CreateToken()) end)
+        return tostring(id) .. "|" .. tostring(row.Name or "")
+      end
+    end
+  end
+  return ""
+end
+
+-- 지금 열려 있는 화면 이름들 (줄바꿈으로 구분).
+rawset(_G, "__bb_act", A)
+return "actions v" .. A.version

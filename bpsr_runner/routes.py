@@ -1,0 +1,250 @@
+"""웨이포인트 경로 여러 개 고르기 + 길드 경로 공유 서버.
+
+한 던전·난이도에 경로 파일을 여러 개 둘 수 있다. 실행 탭의 '경로'에서 고른 것으로 돈다.
+
+    waypoints/<던전>_<난이도>.json               내가 마지막으로 녹화한 것 (녹화가 저장하는 곳)
+    waypoints/backup/<던전>_<난이도>.<시각>.json  그 전에 녹화했던 것 (녹화가 옮겨 둔 것)
+    waypoints/<던전>_<난이도>@<번호>.json          공유 서버에서 받은 것
+
+고른 것은 settings.json 의 routes 에 {"<던전>_<난이도>": "파일 이름"} 으로 남는다.
+고른 파일이 없어졌으면 녹화 파일, 그것도 없으면 목록의 첫 번째로 돈다.
+
+공유 서버(bpsr-routes, Cloudflare Worker)는 경로 파일과 올린 사람 이름, 날짜, 클리어/실패 수를
+보관한다. 서버를 부르는 일은 전부 패널을 멈추지 않도록 따로 도는 스레드에서 한다.
+"""
+
+import glob
+import json
+import os
+import re
+import threading
+from datetime import datetime
+from typing import Callable, List, NamedTuple, Optional
+
+import requests
+
+WAYPOINT_DIR = "waypoints"
+SERVER = "https://bpsr-routes.bpsr-relay.workers.dev"
+# 길드 안에서만 쓰는 값이라 숨기지 않는다. 아무 웹페이지나 서버를 부르지 못하게 하는 정도의 용도.
+GUILD_KEY = "bpsr-guild-routes-1"
+TIMEOUT = 15
+MAX_UPLOAD = 600 * 1024
+
+
+class RouteFile(NamedTuple):
+    name: str           # waypoints 폴더 기준 파일 이름 (backup/... 포함)
+    kind: str           # "mine" / "backup" / "shared"
+    label: str
+    shared_id: str      # 서버의 번호 (받았거나 내가 올린 것). 없으면 ""
+
+
+def key_of(file_id: str, difficulty: str) -> str:
+    return f"{file_id}_{difficulty}"
+
+
+def _meta(path: str) -> dict:
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        m = data.get("metadata") if isinstance(data, dict) else None
+        return m if isinstance(m, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _date(text: str) -> str:
+    """저장된 시각을 이 PC 시간으로 'MM-DD HH:MM'. 서버의 시각은 UTC(끝이 Z)다."""
+    try:
+        t = datetime.fromisoformat(str(text).replace("Z", "+00:00"))
+        if t.tzinfo is not None:
+            t = t.astimezone()
+        return t.strftime("%m-%d %H:%M")
+    except ValueError:
+        return "날짜 모름"
+
+
+def when(text: str) -> str:
+    return _date(text)
+
+
+def _stamp_date(name: str) -> str:
+    m = re.search(r"\.(\d{8})_(\d{6})\.json$", name)
+    if not m:
+        return "날짜 모름"
+    d, t = m.group(1), m.group(2)
+    return f"{d[4:6]}-{d[6:8]} {t[:2]}:{t[2:4]}"
+
+
+def rate_text(clears: int, fails: int) -> str:
+    total = clears + fails
+    if total <= 0:
+        return "기록 없음"
+    return f"클리어 {round(clears * 100 / total)}% ({total}판)"
+
+
+def local_routes(file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> List[RouteFile]:
+    """이 던전·난이도로 고를 수 있는 경로 파일. 녹화 → 받은 것 → 이전 녹화(새 것부터) 순서."""
+    key = key_of(file_id, difficulty)
+    out: List[RouteFile] = []
+    main = os.path.join(base, key + ".json")
+    if os.path.exists(main):
+        m = _meta(main)
+        up = str(m.get("uploaded_id") or "")
+        # 프로그램에 들어 있던 경로와 이 PC에서 녹화한 것을 구별한다 (녹화가 local 을 적는다)
+        who = "내 녹화" if m.get("local") else "기본 경로"
+        out.append(RouteFile(key + ".json", "mine",
+                             f"{who} · {_date(m.get('recorded_at', ''))}" + (" · 올림" if up else ""), up))
+    for path in sorted(glob.glob(os.path.join(glob.escape(base), glob.escape(key) + "@*.json"))):
+        m = _meta(path)
+        sh = m.get("shared") if isinstance(m.get("shared"), dict) else {}
+        out.append(RouteFile(os.path.basename(path), "shared",
+                             f"{sh.get('uploader', '?')} · {_date(sh.get('created', ''))} · 받은 경로",
+                             str(sh.get("id", ""))))
+    backups = glob.glob(os.path.join(glob.escape(os.path.join(base, "backup")), glob.escape(key) + ".*.json"))
+    for path in sorted(backups, reverse=True):
+        name = os.path.basename(path)
+        up = str(_meta(path).get("uploaded_id") or "")
+        out.append(RouteFile("backup/" + name, "backup",
+                             f"이전 파일 · {_stamp_date(name)}" + (" · 올림" if up else ""), up))
+    return out
+
+
+def has_route(file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> bool:
+    return bool(local_routes(file_id, difficulty, base))
+
+
+def chosen(settings, file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> Optional[RouteFile]:
+    """settings 에서 고른 경로. 고른 파일이 없어졌으면 목록의 첫 번째(보통 내 녹화)."""
+    items = local_routes(file_id, difficulty, base)
+    want = (getattr(settings, "routes", None) or {}).get(key_of(file_id, difficulty), "")
+    for r in items:
+        if r.name == want:
+            return r
+    return items[0] if items else None
+
+
+def chosen_path(settings, file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> str:
+    r = chosen(settings, file_id, difficulty, base)
+    return os.path.join(base, r.name) if r else os.path.join(base, key_of(file_id, difficulty) + ".json")
+
+
+def choose(settings, file_id: str, difficulty: str, name: str) -> None:
+    routes = dict(getattr(settings, "routes", None) or {})
+    routes[key_of(file_id, difficulty)] = name
+    settings.routes = routes
+
+
+def shared_id_of(path: str) -> str:
+    """이 경로 파일의 서버 번호 (받은 것이거나 내가 올린 것). 없으면 ""."""
+    m = _meta(path)
+    sh = m.get("shared")
+    if isinstance(sh, dict) and sh.get("id"):
+        return str(sh["id"])
+    return str(m.get("uploaded_id") or "")
+
+
+# --- 서버 ---------------------------------------------------------------------
+
+
+class ServerError(Exception):
+    pass
+
+
+def _call(method: str, path: str, **kw) -> dict:
+    try:
+        r = requests.request(method, SERVER + path, timeout=TIMEOUT,
+                             headers={"X-Guild-Key": GUILD_KEY, "Content-Type": "application/json"}, **kw)
+    except requests.RequestException as e:
+        raise ServerError(f"서버에 연결하지 못했습니다 ({type(e).__name__})")
+    try:
+        data = r.json()
+    except ValueError:
+        data = {}
+    if r.status_code != 200 or not data.get("ok"):
+        raise ServerError(str(data.get("error") or f"서버 오류 {r.status_code}"))
+    return data
+
+
+def server_list(file_id: str, difficulty: str, device: str = "") -> List[dict]:
+    """[{id, uploader, created, points, clears, fails, mine}] 새 것부터."""
+    return list(_call("GET", "/routes", params={"key": key_of(file_id, difficulty), "device": device}).get("routes", []))
+
+
+def download(item: dict, file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> str:
+    """서버의 경로 하나를 받아 waypoints/<키>@<번호>.json 으로 저장한다. 저장한 파일 이름."""
+    rid = str(item["id"])
+    data = _call("GET", f"/routes/{rid}").get("route")
+    if not isinstance(data, dict) or not isinstance(data.get("positions"), list):
+        raise ServerError("받은 파일이 웨이포인트 형식이 아닙니다")
+    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    meta.pop("uploaded_id", None)
+    meta["shared"] = {"id": rid, "uploader": item.get("uploader", ""), "created": item.get("created", "")}
+    data["metadata"] = meta
+    name = f"{key_of(file_id, difficulty)}@{rid}.json"
+    os.makedirs(base, exist_ok=True)
+    with open(os.path.join(base, name), "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    return name
+
+
+def upload(name: str, file_id: str, difficulty: str, uploader: str, device: str,
+           base: str = WAYPOINT_DIR) -> str:
+    """내 녹화 하나를 올린다. 서버 번호를 돌려주고, 파일에도 적어 둔다 (클리어 기록을 보내려고)."""
+    path = os.path.join(base, name)
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    if len(text.encode("utf-8")) > MAX_UPLOAD:
+        raise ServerError("파일이 너무 큽니다")
+    data = json.loads(text)
+    meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    body = {"key": key_of(file_id, difficulty), "uploader": uploader, "device": device,
+            "route": {"metadata": {k: v for k, v in meta.items() if k not in ("uploaded_id", "shared")},
+                      "positions": data.get("positions", [])}}
+    rid = str(_call("POST", "/routes", data=json.dumps(body, ensure_ascii=False).encode("utf-8"))["id"])
+    meta["uploaded_id"] = rid
+    data["metadata"] = meta
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    return rid
+
+
+def delete(rid: str, device: str) -> None:
+    _call("DELETE", f"/routes/{rid}", params={"device": device})
+
+
+def report(rid: str, ok: bool, device: str) -> None:
+    _call("POST", f"/routes/{rid}/result", data=json.dumps({"ok": bool(ok), "device": device}).encode("utf-8"))
+
+
+def report_async(path: str, ok: bool, device: str, log: Callable[[str], None] = lambda s: None) -> None:
+    """판이 끝났을 때 그 경로의 클리어/실패를 서버에 보낸다. 서버 번호가 없는 경로면 보내지 않는다."""
+    rid = shared_id_of(path)
+    if not rid or not device:
+        return
+
+    def work():
+        try:
+            report(rid, ok, device)
+        except Exception as e:      # 기록을 못 보낸 것으로 봇이 멈추면 안 된다
+            log(f"[공유] 클리어 기록을 보내지 못했습니다: {e}")
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+class Job:
+    """서버 일 하나를 스레드에서 돌린다. 끝나면 done 콜백을 부른다 (패널 루프가 아닌 스레드에서)."""
+
+    def __init__(self, work: Callable[[], object], done: Callable[[object, Optional[str]], None]):
+        self.busy = True
+
+        def run():
+            try:
+                result, err = work(), None
+            except ServerError as e:
+                result, err = None, str(e)
+            except Exception as e:
+                result, err = None, f"{type(e).__name__}: {e}"
+            self.busy = False
+            done(result, err)
+
+        threading.Thread(target=run, daemon=True).start()

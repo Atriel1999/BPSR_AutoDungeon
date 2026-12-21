@@ -1,0 +1,16 @@
+# Per-PC files and runtime output
+python/
+logs/
+screenshots/
+game_dir.txt
+stellar_bridge/Local.props
+stellar_bridge/bin/
+stellar_bridge/obj/
+bpsr_runner/settings.json
+bpsr_runner/calibration.json
+waypoints/backup/
+waypoints/*@*.json
+__pycache__/
+*.pyc
+dist/
+*.zip

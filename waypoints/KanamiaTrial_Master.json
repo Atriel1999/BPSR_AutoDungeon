@@ -1,0 +1,90 @@
+{
+  "metadata": {
+    "recorded_at": "2025-11-12T13:06:09.871454",
+    "total_waypoints": 10,
+    "recording_type": "manual_waypoints"
+  },
+  "positions": [
+    {
+      "timestamp": 1762952592.7746937,
+      "waypoint_number": 1,
+      "x": 127.506,
+      "y": 20.937,
+      "z": 177.48,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762952597.2950673,
+      "waypoint_number": 2,
+      "x": 127.062,
+      "y": 22.882,
+      "z": 149.449,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762952599.4673924,
+      "waypoint_number": 3,
+      "x": 127.306,
+      "y": 22.641,
+      "z": 139.56,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762952648.2547705,
+      "waypoint_number": 4,
+      "x": 132.426,
+      "y": 22.64,
+      "z": 120.396,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762952659.8291879,
+      "waypoint_number": 5,
+      "x": 127.523,
+      "y": 22.641,
+      "z": 134.771,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762952693.2151692,
+      "waypoint_number": 6,
+      "x": 127.738,
+      "y": 22.641,
+      "z": 128.096,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762952708.175332,
+      "waypoint_number": 7,
+      "x": 127.494,
+      "y": 22.641,
+      "z": 124.352,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762952725.5095296,
+      "waypoint_number": 8,
+      "x": 127.494,
+      "y": 22.641,
+      "z": 124.352,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762952755.3183985,
+      "waypoint_number": 9,
+      "x": 127.455,
+      "y": 22.641,
+      "z": 128.147,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762955591.3521893,
+      "waypoint_number": 10,
+      "x": 127.495,
+      "y": 22.641,
+      "z": 123.56,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    }
+
+  ]
+}

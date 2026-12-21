@@ -1,0 +1,57 @@
+{
+  "metadata": {
+    "recorded_at": "2025-11-12T11:04:13.470865",
+    "total_waypoints": 6,
+    "recording_type": "manual_waypoints"
+  },
+  "positions": [
+    {
+      "timestamp": 1762945344.674321,
+      "waypoint_number": 1,
+      "x": 127.397,
+      "y": 21.491,
+      "z": 180.632,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762945350.681019,
+      "waypoint_number": 2,
+      "x": 127.261,
+      "y": 22.701,
+      "z": 146.975,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762945354.260889,
+      "waypoint_number": 3,
+      "x": 131.104,
+      "y": 22.641,
+      "z": 135.488,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762945404.4079208,
+      "waypoint_number": 4,
+      "x": 132.37,
+      "y": 22.64,
+      "z": 120.78,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762945433.4242141,
+      "waypoint_number": 5,
+      "x": 127.575,
+      "y": 22.641,
+      "z": 129.26,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    },
+    {
+      "timestamp": 1762945443.0415545,
+      "waypoint_number": 6,
+      "x": 127.345,
+      "y": 22.641,
+      "z": 123.653,
+      "map": "\u5361\u5c3c\u66fc\u8bd5\u70bc"
+    }
+  ]
+}

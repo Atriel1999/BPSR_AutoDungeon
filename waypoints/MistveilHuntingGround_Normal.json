@@ -1,0 +1,1011 @@
+{
+  "metadata": {
+    "recorded_at": "2026-08-09T13:38:35.399655",
+    "total_waypoints": 125,
+    "recording_type": "manual_waypoints",
+    "dungeon": "MistveilHuntingGround",
+    "difficulty": "Normal"
+  },
+  "positions": [
+    {
+      "timestamp": 1786250189.997973,
+      "waypoint_number": 1,
+      "x": -415.228,
+      "y": 21.019,
+      "z": -1.094,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250192.1086988,
+      "waypoint_number": 2,
+      "x": -412.657,
+      "y": 21.019,
+      "z": -1.151,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250192.9660842,
+      "waypoint_number": 3,
+      "x": -409.438,
+      "y": 21.019,
+      "z": -0.429,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250193.8689163,
+      "waypoint_number": 4,
+      "x": -406.076,
+      "y": 21.019,
+      "z": -0.439,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250194.7453916,
+      "waypoint_number": 5,
+      "x": -403.301,
+      "y": 21.053,
+      "z": 0.483,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250195.6399426,
+      "waypoint_number": 6,
+      "x": -400.005,
+      "y": 21.069,
+      "z": 0.697,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250196.5255196,
+      "waypoint_number": 7,
+      "x": -396.617,
+      "y": 21.054,
+      "z": 0.688,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250197.3833594,
+      "waypoint_number": 8,
+      "x": -393.248,
+      "y": 21.152,
+      "z": 0.675,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250198.2896507,
+      "waypoint_number": 9,
+      "x": -389.068,
+      "y": 21.114,
+      "z": 0.66,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250199.1707814,
+      "waypoint_number": 10,
+      "x": -385.693,
+      "y": 21.051,
+      "z": 0.647,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250200.0946982,
+      "waypoint_number": 11,
+      "x": -381.502,
+      "y": 21.074,
+      "z": 0.632,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250201.1198304,
+      "waypoint_number": 12,
+      "x": -378.122,
+      "y": 21.069,
+      "z": 0.619,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250201.8212864,
+      "waypoint_number": 13,
+      "x": -375.519,
+      "y": 21.22,
+      "z": 1.536,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250202.8383865,
+      "waypoint_number": 14,
+      "x": -372.594,
+      "y": 21.072,
+      "z": 4.415,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250203.8026981,
+      "waypoint_number": 15,
+      "x": -371.275,
+      "y": 21.06,
+      "z": 7.772,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250204.7434049,
+      "waypoint_number": 16,
+      "x": -369.522,
+      "y": 21.02,
+      "z": 10.861,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250205.7261736,
+      "waypoint_number": 17,
+      "x": -368.015,
+      "y": 21.016,
+      "z": 14.278,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250206.703707,
+      "waypoint_number": 18,
+      "x": -366.791,
+      "y": 21.03,
+      "z": 17.48,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250207.6989431,
+      "waypoint_number": 19,
+      "x": -365.306,
+      "y": 21.047,
+      "z": 21.116,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250208.6626542,
+      "waypoint_number": 20,
+      "x": -363.994,
+      "y": 21.034,
+      "z": 24.317,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250209.697051,
+      "waypoint_number": 21,
+      "x": -362.054,
+      "y": 21.03,
+      "z": 27.137,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250210.7071233,
+      "waypoint_number": 22,
+      "x": -358.779,
+      "y": 21.063,
+      "z": 29.306,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250211.7606537,
+      "waypoint_number": 23,
+      "x": -354.773,
+      "y": 21.069,
+      "z": 30.982,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250212.8826828,
+      "waypoint_number": 24,
+      "x": -351.154,
+      "y": 21.02,
+      "z": 32.774,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250213.8917732,
+      "waypoint_number": 25,
+      "x": -347.579,
+      "y": 21.02,
+      "z": 33.147,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250214.8594718,
+      "waypoint_number": 26,
+      "x": -343.325,
+      "y": 21.02,
+      "z": 33.134,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250215.8227894,
+      "waypoint_number": 27,
+      "x": -339.924,
+      "y": 21.02,
+      "z": 33.121,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250216.8584576,
+      "waypoint_number": 28,
+      "x": -336.705,
+      "y": 21.02,
+      "z": 34.783,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250217.8194818,
+      "waypoint_number": 29,
+      "x": -333.114,
+      "y": 21.02,
+      "z": 36.699,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250218.688153,
+      "waypoint_number": 30,
+      "x": -330.683,
+      "y": 21.048,
+      "z": 39.059,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250219.6919672,
+      "waypoint_number": 31,
+      "x": -326.854,
+      "y": 21.02,
+      "z": 40.865,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250220.7473068,
+      "waypoint_number": 32,
+      "x": -323.36,
+      "y": 21.02,
+      "z": 40.489,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250221.7695336,
+      "waypoint_number": 33,
+      "x": -319.108,
+      "y": 21.02,
+      "z": 40.474,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250222.7418292,
+      "waypoint_number": 34,
+      "x": -315.36,
+      "y": 21.02,
+      "z": 40.032,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250223.635544,
+      "waypoint_number": 35,
+      "x": -311.882,
+      "y": 21.02,
+      "z": 38.514,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250224.5998995,
+      "waypoint_number": 36,
+      "x": -309.159,
+      "y": 21.02,
+      "z": 37.677,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250225.5729504,
+      "waypoint_number": 37,
+      "x": -304.953,
+      "y": 21.052,
+      "z": 37.297,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250226.5453267,
+      "waypoint_number": 38,
+      "x": -301.836,
+      "y": 21.02,
+      "z": 34.981,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250227.545849,
+      "waypoint_number": 39,
+      "x": -298.712,
+      "y": 21.02,
+      "z": 33.215,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250228.4904435,
+      "waypoint_number": 40,
+      "x": -295.719,
+      "y": 21.02,
+      "z": 32.404,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250229.4858673,
+      "waypoint_number": 41,
+      "x": -291.776,
+      "y": 21.02,
+      "z": 31.948,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250230.3911934,
+      "waypoint_number": 42,
+      "x": -287.614,
+      "y": 21.125,
+      "z": 31.824,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250234.1345484,
+      "waypoint_number": 43,
+      "x": -285.663,
+      "y": 21.613,
+      "z": 32.869,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250235.092568,
+      "waypoint_number": 44,
+      "x": -282.401,
+      "y": 22.479,
+      "z": 32.859,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250236.0872414,
+      "waypoint_number": 45,
+      "x": -278.226,
+      "y": 23.627,
+      "z": 32.844,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250237.0664902,
+      "waypoint_number": 46,
+      "x": -274.0,
+      "y": 24.528,
+      "z": 32.828,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250238.0379353,
+      "waypoint_number": 47,
+      "x": -270.716,
+      "y": 25.349,
+      "z": 32.816,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250238.9822323,
+      "waypoint_number": 48,
+      "x": -266.533,
+      "y": 26.395,
+      "z": 32.801,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250239.9805398,
+      "waypoint_number": 49,
+      "x": -262.386,
+      "y": 27.02,
+      "z": 32.785,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250240.9839718,
+      "waypoint_number": 50,
+      "x": -259.04,
+      "y": 27.02,
+      "z": 32.773,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250241.9488566,
+      "waypoint_number": 51,
+      "x": -254.033,
+      "y": 27.02,
+      "z": 32.754,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250242.9333713,
+      "waypoint_number": 52,
+      "x": -250.637,
+      "y": 27.02,
+      "z": 32.742,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250243.902466,
+      "waypoint_number": 53,
+      "x": -247.228,
+      "y": 25.848,
+      "z": 32.729,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250244.8550642,
+      "waypoint_number": 54,
+      "x": -242.342,
+      "y": 21.064,
+      "z": 32.711,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250245.8442845,
+      "waypoint_number": 55,
+      "x": -239.051,
+      "y": 21.02,
+      "z": 30.541,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250246.8054261,
+      "waypoint_number": 56,
+      "x": -235.29,
+      "y": 21.02,
+      "z": 30.778,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250247.6831174,
+      "waypoint_number": 57,
+      "x": -235.36,
+      "y": 21.065,
+      "z": 26.324,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250248.659661,
+      "waypoint_number": 58,
+      "x": -237.366,
+      "y": 21.02,
+      "z": 24.03,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250249.5428276,
+      "waypoint_number": 59,
+      "x": -235.453,
+      "y": 21.02,
+      "z": 21.017,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250250.4661102,
+      "waypoint_number": 60,
+      "x": -233.895,
+      "y": 21.02,
+      "z": 18.15,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250251.4689038,
+      "waypoint_number": 61,
+      "x": -230.85,
+      "y": 21.566,
+      "z": 15.305,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250252.4283853,
+      "waypoint_number": 62,
+      "x": -227.672,
+      "y": 22.387,
+      "z": 15.073,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250253.3859324,
+      "waypoint_number": 63,
+      "x": -223.509,
+      "y": 23.543,
+      "z": 15.103,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250254.378879,
+      "waypoint_number": 64,
+      "x": -219.286,
+      "y": 24.457,
+      "z": 15.087,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250255.3800201,
+      "waypoint_number": 65,
+      "x": -215.073,
+      "y": 25.573,
+      "z": 15.072,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250256.3916476,
+      "waypoint_number": 66,
+      "x": -210.94,
+      "y": 26.548,
+      "z": 15.057,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250257.3462138,
+      "waypoint_number": 67,
+      "x": -207.624,
+      "y": 27.027,
+      "z": 15.044,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250258.3890107,
+      "waypoint_number": 68,
+      "x": -203.538,
+      "y": 27.02,
+      "z": 15.029,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250259.274993,
+      "waypoint_number": 69,
+      "x": -199.369,
+      "y": 26.001,
+      "z": 15.014,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250260.2962277,
+      "waypoint_number": 70,
+      "x": -195.2,
+      "y": 21.039,
+      "z": 14.998,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250261.2271075,
+      "waypoint_number": 71,
+      "x": -191.065,
+      "y": 21.057,
+      "z": 14.983,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250262.2108939,
+      "waypoint_number": 72,
+      "x": -189.925,
+      "y": 21.02,
+      "z": 12.35,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250263.1570697,
+      "waypoint_number": 73,
+      "x": -189.293,
+      "y": 21.02,
+      "z": 8.419,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250264.1409314,
+      "waypoint_number": 74,
+      "x": -188.479,
+      "y": 21.831,
+      "z": 5.152,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250265.108377,
+      "waypoint_number": 75,
+      "x": -188.263,
+      "y": 22.869,
+      "z": 1.064,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250266.0913062,
+      "waypoint_number": 76,
+      "x": -188.046,
+      "y": 23.879,
+      "z": -3.044,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250267.0237134,
+      "waypoint_number": 77,
+      "x": -187.867,
+      "y": 24.069,
+      "z": -6.383,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250268.0134547,
+      "waypoint_number": 78,
+      "x": -187.652,
+      "y": 24.037,
+      "z": -10.438,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250269.0087736,
+      "waypoint_number": 79,
+      "x": -187.433,
+      "y": 24.117,
+      "z": -14.531,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250269.7080452,
+      "waypoint_number": 80,
+      "x": -188.792,
+      "y": 24.139,
+      "z": -16.34,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250270.5273666,
+      "waypoint_number": 81,
+      "x": -189.594,
+      "y": 24.131,
+      "z": -19.782,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250271.4446669,
+      "waypoint_number": 82,
+      "x": -190.18,
+      "y": 24.038,
+      "z": -23.535,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250272.3774405,
+      "waypoint_number": 83,
+      "x": -189.835,
+      "y": 23.983,
+      "z": -26.902,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250273.0690677,
+      "waypoint_number": 84,
+      "x": -188.214,
+      "y": 24.024,
+      "z": -29.301,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250273.80209,
+      "waypoint_number": 85,
+      "x": -187.357,
+      "y": 24.187,
+      "z": -31.616,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250274.7252042,
+      "waypoint_number": 86,
+      "x": -185.542,
+      "y": 24.05,
+      "z": -34.364,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250275.6779258,
+      "waypoint_number": 87,
+      "x": -182.048,
+      "y": 24.024,
+      "z": -35.534,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250276.650997,
+      "waypoint_number": 88,
+      "x": -177.849,
+      "y": 24.189,
+      "z": -35.556,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250277.636971,
+      "waypoint_number": 89,
+      "x": -174.54,
+      "y": 24.965,
+      "z": -35.568,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250278.5862556,
+      "waypoint_number": 90,
+      "x": -170.4,
+      "y": 26.032,
+      "z": -35.583,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250279.5620275,
+      "waypoint_number": 91,
+      "x": -166.28,
+      "y": 27.09,
+      "z": -35.599,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250280.5559914,
+      "waypoint_number": 92,
+      "x": -162.116,
+      "y": 27.02,
+      "z": -35.614,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250281.5726912,
+      "waypoint_number": 93,
+      "x": -158.799,
+      "y": 27.02,
+      "z": -35.626,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250282.5924234,
+      "waypoint_number": 94,
+      "x": -154.609,
+      "y": 27.02,
+      "z": -35.642,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250283.6062667,
+      "waypoint_number": 95,
+      "x": -150.491,
+      "y": 27.029,
+      "z": -35.657,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250284.6407995,
+      "waypoint_number": 96,
+      "x": -146.882,
+      "y": 27.02,
+      "z": -37.947,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250285.6768146,
+      "waypoint_number": 97,
+      "x": -143.822,
+      "y": 27.02,
+      "z": -40.808,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250286.6958144,
+      "waypoint_number": 98,
+      "x": -140.753,
+      "y": 27.02,
+      "z": -43.674,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250287.6940079,
+      "waypoint_number": 99,
+      "x": -140.078,
+      "y": 27.02,
+      "z": -47.139,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250288.7020693,
+      "waypoint_number": 100,
+      "x": -139.856,
+      "y": 27.02,
+      "z": -51.251,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250290.4259744,
+      "waypoint_number": 101,
+      "x": -139.452,
+      "y": 27.02,
+      "z": -51.812,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250291.4250312,
+      "waypoint_number": 102,
+      "x": -138.542,
+      "y": 27.02,
+      "z": -54.383,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250292.407321,
+      "waypoint_number": 103,
+      "x": -135.639,
+      "y": 27.02,
+      "z": -57.202,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250293.4101448,
+      "waypoint_number": 104,
+      "x": -132.391,
+      "y": 27.02,
+      "z": -60.476,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250294.3681853,
+      "waypoint_number": 105,
+      "x": -128.034,
+      "y": 27.02,
+      "z": -64.886,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250295.3293397,
+      "waypoint_number": 106,
+      "x": -123.661,
+      "y": 27.02,
+      "z": -69.31,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250296.305633,
+      "waypoint_number": 107,
+      "x": -119.694,
+      "y": 27.042,
+      "z": -71.77,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250297.3668647,
+      "waypoint_number": 108,
+      "x": -118.113,
+      "y": 27.94,
+      "z": -78.403,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250298.2923992,
+      "waypoint_number": 109,
+      "x": -117.492,
+      "y": 29.262,
+      "z": -83.645,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250299.2505023,
+      "waypoint_number": 110,
+      "x": -116.077,
+      "y": 30.432,
+      "z": -88.489,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250300.2523432,
+      "waypoint_number": 111,
+      "x": -117.981,
+      "y": 31.675,
+      "z": -93.186,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250301.2113562,
+      "waypoint_number": 112,
+      "x": -117.969,
+      "y": 33.1,
+      "z": -99.285,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250302.2078102,
+      "waypoint_number": 113,
+      "x": -117.989,
+      "y": 34.756,
+      "z": -105.521,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250303.1743355,
+      "waypoint_number": 114,
+      "x": -118.009,
+      "y": 36.021,
+      "z": -111.767,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250304.2042727,
+      "waypoint_number": 115,
+      "x": -118.028,
+      "y": 36.11,
+      "z": -117.962,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250304.796887,
+      "waypoint_number": 116,
+      "x": -119.66,
+      "y": 36.026,
+      "z": -120.445,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250305.6963637,
+      "waypoint_number": 117,
+      "x": -124.627,
+      "y": 36.116,
+      "z": -120.429,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250306.5319295,
+      "waypoint_number": 118,
+      "x": -129.458,
+      "y": 36.02,
+      "z": -120.966,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250307.6139808,
+      "waypoint_number": 119,
+      "x": -135.566,
+      "y": 36.02,
+      "z": -120.947,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250308.6389728,
+      "waypoint_number": 120,
+      "x": -141.868,
+      "y": 35.194,
+      "z": -120.924,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250309.585916,
+      "waypoint_number": 121,
+      "x": -148.202,
+      "y": 33.498,
+      "z": -120.901,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250310.6435313,
+      "waypoint_number": 122,
+      "x": -154.312,
+      "y": 33.163,
+      "z": -120.878,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250311.640856,
+      "waypoint_number": 123,
+      "x": -159.274,
+      "y": 33.106,
+      "z": -120.86,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250312.6275094,
+      "waypoint_number": 124,
+      "x": -164.248,
+      "y": 33.055,
+      "z": -120.841,
+      "map": "Unknown"
+    },
+    {
+      "timestamp": 1786250313.2868214,
+      "waypoint_number": 125,
+      "x": -198.62,
+      "y": 33,
+      "z": -134.53,
+      "map": "Unknown"
+    }
+  ]
+}

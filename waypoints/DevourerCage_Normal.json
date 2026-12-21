@@ -1,0 +1,403 @@
+{
+  "metadata": {
+    "recorded_at": "2026-06-26T01:31:58.460607",
+    "total_waypoints": 49,
+    "recording_type": "manual_waypoints",
+    "dungeon": "DevourerCage",
+    "difficulty": "Normal"
+  },
+  "positions": [
+    {
+      "timestamp": 1782405079.4837599,
+      "waypoint_number": 1,
+      "x": 1.668,
+      "y": 99.228,
+      "z": 7.439,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405080.1255078,
+      "waypoint_number": 2,
+      "x": 3.638,
+      "y": 99.228,
+      "z": 7.528,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405080.694062,
+      "waypoint_number": 3,
+      "x": 5.372,
+      "y": 99.227,
+      "z": 10.08,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405081.2860916,
+      "waypoint_number": 4,
+      "x": 7.188,
+      "y": 99.226,
+      "z": 9.882,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405081.8647594,
+      "waypoint_number": 5,
+      "x": 8.652,
+      "y": 99.225,
+      "z": 12.148,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405082.4764931,
+      "waypoint_number": 6,
+      "x": 10.954,
+      "y": 99.225,
+      "z": 11.651,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405083.0274007,
+      "waypoint_number": 7,
+      "x": 12.602,
+      "y": 99.225,
+      "z": 9.944,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405083.5703595,
+      "waypoint_number": 8,
+      "x": 14.539,
+      "y": 99.225,
+      "z": 8.082,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405084.4791126,
+      "waypoint_number": 9,
+      "x": 15.984,
+      "y": 99.224,
+      "z": 7.368,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405085.0564687,
+      "waypoint_number": 10,
+      "x": 13.299,
+      "y": 99.225,
+      "z": 6.798,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405085.7279325,
+      "waypoint_number": 11,
+      "x": 10.767,
+      "y": 99.226,
+      "z": 6.443,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405086.3650534,
+      "waypoint_number": 12,
+      "x": 8.016,
+      "y": 99.227,
+      "z": 5.326,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405087.0458622,
+      "waypoint_number": 13,
+      "x": 5.257,
+      "y": 99.228,
+      "z": 5.283,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405087.708911,
+      "waypoint_number": 14,
+      "x": 2.812,
+      "y": 99.204,
+      "z": 3.429,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405088.3053336,
+      "waypoint_number": 15,
+      "x": 0.865,
+      "y": 99.123,
+      "z": 1.542,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405088.8550272,
+      "waypoint_number": 16,
+      "x": -0.285,
+      "y": 99.148,
+      "z": -0.285,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405089.5145466,
+      "waypoint_number": 17,
+      "x": -0.959,
+      "y": 99.123,
+      "z": -2.759,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405090.1601822,
+      "waypoint_number": 18,
+      "x": -2.887,
+      "y": 99.227,
+      "z": -4.223,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405090.7676978,
+      "waypoint_number": 19,
+      "x": -4.285,
+      "y": 99.228,
+      "z": -6.725,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405091.390332,
+      "waypoint_number": 20,
+      "x": -4.974,
+      "y": 99.227,
+      "z": -8.759,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405091.98639,
+      "waypoint_number": 21,
+      "x": -5.735,
+      "y": 99.226,
+      "z": -11.171,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405092.614026,
+      "waypoint_number": 22,
+      "x": -6.032,
+      "y": 99.225,
+      "z": -13.909,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405093.2234533,
+      "waypoint_number": 23,
+      "x": -6.395,
+      "y": 99.225,
+      "z": -14.993,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405093.887083,
+      "waypoint_number": 24,
+      "x": -4.44,
+      "y": 99.226,
+      "z": -12.068,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405094.4888957,
+      "waypoint_number": 25,
+      "x": -4.139,
+      "y": 99.227,
+      "z": -9.526,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405095.1941323,
+      "waypoint_number": 26,
+      "x": -3.129,
+      "y": 99.228,
+      "z": -6.584,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405095.8810122,
+      "waypoint_number": 27,
+      "x": -1.045,
+      "y": 99.222,
+      "z": -4.833,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405096.4688098,
+      "waypoint_number": 28,
+      "x": -1.883,
+      "y": 99.123,
+      "z": -2.096,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405097.1343586,
+      "waypoint_number": 29,
+      "x": -0.3,
+      "y": 99.148,
+      "z": 0.438,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405097.8867905,
+      "waypoint_number": 30,
+      "x": -4.062,
+      "y": 99.194,
+      "z": 1.48,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405098.5453486,
+      "waypoint_number": 31,
+      "x": -6.115,
+      "y": 99.229,
+      "z": 3.256,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405099.1952941,
+      "waypoint_number": 32,
+      "x": -8.201,
+      "y": 99.227,
+      "z": 5.066,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405099.778299,
+      "waypoint_number": 33,
+      "x": -9.145,
+      "y": 99.227,
+      "z": 7.229,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405100.4282923,
+      "waypoint_number": 34,
+      "x": -11.539,
+      "y": 99.225,
+      "z": 9.273,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405101.0136297,
+      "waypoint_number": 35,
+      "x": -13.636,
+      "y": 99.225,
+      "z": 9.738,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405101.6375494,
+      "waypoint_number": 36,
+      "x": -15.046,
+      "y": 99.224,
+      "z": 10.781,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405102.207826,
+      "waypoint_number": 37,
+      "x": -11.277,
+      "y": 99.225,
+      "z": 10.661,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405102.864999,
+      "waypoint_number": 38,
+      "x": -9.751,
+      "y": 99.226,
+      "z": 8.808,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405103.4562538,
+      "waypoint_number": 39,
+      "x": -7.783,
+      "y": 99.227,
+      "z": 6.919,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405104.0408223,
+      "waypoint_number": 40,
+      "x": -5.846,
+      "y": 99.228,
+      "z": 5.061,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405104.6450627,
+      "waypoint_number": 41,
+      "x": -3.861,
+      "y": 99.223,
+      "z": 3.159,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405105.2263012,
+      "waypoint_number": 42,
+      "x": -1.898,
+      "y": 99.123,
+      "z": 1.277,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405105.789033,
+      "waypoint_number": 43,
+      "x": 0.13,
+      "y": 99.148,
+      "z": 0.693,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405106.6367328,
+      "waypoint_number": 44,
+      "x": -0.217,
+      "y": 99.154,
+      "z": 3.451,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405107.2331226,
+      "waypoint_number": 45,
+      "x": -0.222,
+      "y": 99.229,
+      "z": 6.183,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405110.096014,
+      "waypoint_number": 46,
+      "x": 0.513,
+      "y": 99.123,
+      "z": 2.89,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405110.7581205,
+      "waypoint_number": 47,
+      "x": 0.855,
+      "y": 99.135,
+      "z": -0.593,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405111.4871836,
+      "waypoint_number": 48,
+      "x": 0.503,
+      "y": 99.163,
+      "z": -3.472,
+      "map": "DevourerCage"
+    },
+    {
+      "timestamp": 1782405112.112426,
+      "waypoint_number": 49,
+      "x": 0.499,
+      "y": 99.206,
+      "z": -4.493,
+      "map": "DevourerCage"
+    }
+  ]
+}
