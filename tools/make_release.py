@@ -3,13 +3,16 @@
     dist/AutoDungeon.zip         first install: everything, including the bundled python folder
     dist/AutoDungeon_update.zip  what the in-panel updater applies (no python, no per-PC files)
 
-Usage: python tools/make_release.py <python folder to bundle>
+Usage: python tools/make_release.py <signing key .pem> [python folder to bundle]
 The plugin DLL is taken from stellar_bridge/bin/Release (build it first).
+The update zip is signed with tools/sign (build it first: dotnet build -c Release in tools/sign);
+the bot refuses an update whose .sig does not check out.
 """
 
 import json
 import os
 import re
+import subprocess
 import sys
 import zipfile
 
@@ -38,7 +41,11 @@ def walk(folder: str):
 
 
 def main() -> int:
-    python_dir = sys.argv[1] if len(sys.argv) > 1 else ""
+    if len(sys.argv) < 2 or not sys.argv[1].endswith(".pem"):
+        print("usage: make_release.py <key.pem> [python folder]")
+        return 1
+    key = sys.argv[1]
+    python_dir = sys.argv[2] if len(sys.argv) > 2 else ""
     ver = version(os.path.join(ROOT, "bpsr_runner", "__init__.py"), r'__version__ = "([^"]+)"')
     plugin = version(os.path.join(ROOT, "stellar_bridge", "Stellar.BotBridge.csproj"), r"<Version>([^<]+)</Version>")
     if not os.path.exists(os.path.join(ROOT, DLL)):
@@ -59,6 +66,13 @@ def main() -> int:
         for full, rel in files:
             z.write(full, rel)
     print(f"{upd}  ({os.path.getsize(upd) // 1024} KB, v{ver}, plugin {plugin})")
+    signer = os.path.join(ROOT, "tools", "sign", "bin", "Release", "net8.0", "sign.dll")
+    dotnet = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "dotnet", "dotnet.exe")
+    r = subprocess.run([dotnet if os.path.exists(dotnet) else "dotnet", signer, upd, ver, key,
+                        os.path.join(dist, "AutoDungeon_update.sig")])
+    if r.returncode != 0:
+        print("signing failed")
+        return 2
 
     if python_dir:
         full_zip = os.path.join(dist, "AutoDungeon.zip")

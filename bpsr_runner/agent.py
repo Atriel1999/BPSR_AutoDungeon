@@ -115,6 +115,23 @@ def _process_alive(pid: Optional[int]) -> bool:
         return True
 
 
+def _code_stamp() -> tuple:
+    """봇 코드 파일들의 (이름, 수정 시각). 바뀌면 봇 프로그램을 다시 켠다 (게임은 그대로)."""
+    base = os.path.dirname(os.path.abspath(__file__))
+    out = []
+    for folder, _, files in os.walk(base):
+        if "__pycache__" in folder:
+            continue
+        for name in files:
+            if name.endswith((".py", ".lua")):
+                path = os.path.join(folder, name)
+                try:
+                    out.append((path, os.path.getmtime(path)))
+                except OSError:
+                    pass
+    return tuple(sorted(out))
+
+
 def _make_runner(settings, on_log, on_status, on_stats, on_finished):
     from .runner import BotRunner
     return BotRunner(settings, on_log=on_log, on_status=on_status, on_stats=on_stats,
@@ -241,6 +258,7 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
     jump_capture = False        # 녹화 중 점프 잡기가 게임에 켜져 있다
     update = {"url": "", "busy": False, "done": False}
     update_at = 0.0
+    code_stamp, code_at, code_note = _code_stamp(), 0.0, False
     plugin_version = "0"
 
     def check_update():
@@ -317,12 +335,26 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
             threading.Thread(target=check_update, daemon=True).start()
         if app.want_update:
             app.want_update = False
-            if app.running() or app.member_running() or app.recorder.active:
+            if app.running() or app.member_in_run() or app.recorder.active:
                 app.update_note = "봇이 돌거나 녹화하는 중에는 업데이트할 수 없습니다. 멈춘 뒤 누르세요."
             elif not update["busy"] and update["url"]:
                 update["busy"] = True
                 app.update_note = "업데이트 받는 중..."
                 threading.Thread(target=apply_update, daemon=True).start()
+        # 봇 코드가 바뀌었으면(업데이트 파일을 직접 넣었을 때) 쉬는 동안 알아서 다시 켠다.
+        # 도는 중이나 녹화 중이면 끝날 때까지 기다린다.
+        if not update["done"] and time.time() >= code_at:
+            code_at = time.time() + 2.0
+            if _code_stamp() != code_stamp:
+                if app.running() or app.member_in_run() or app.recorder.active:
+                    if not code_note:
+                        code_note = True
+                        app.update_note = "봇 코드가 바뀌었습니다. 지금 판(녹화)이 끝나면 다시 켜서 적용합니다."
+                else:
+                    time.sleep(1.0)              # 파일을 여러 개 넣는 중일 수 있다
+                    app.update_note = "봇 코드가 바뀌어 봇 프로그램을 다시 켭니다..."
+                    say("[업데이트] 봇 코드가 바뀌었습니다. 다시 켭니다.")
+                    update["done"] = True
         if update["done"]:
             try:
                 bridge.ui_model(json.dumps(app.model(), ensure_ascii=False, sort_keys=True))

@@ -1,6 +1,7 @@
 """프로그램 자동 업데이트 (GitHub 릴리스).
 
-릴리스에 AutoDungeon_update.zip 이 붙어 있다. 안에는 manifest.json 과 바꿀 파일들이 있다:
+릴리스에 AutoDungeon_update.zip 과 그 서명 AutoDungeon_update.sig 가 붙어 있다.
+서명이 없거나 맞지 않으면 아무것도 바꾸지 않는다 (signature.py, 종합툴 core.sig 와 같은 열쇠). 안에는 manifest.json 과 바꿀 파일들이 있다:
 
     manifest.json   {"version": "0.2.0", "plugin": "0.6.0"}
     bpsr_runner/ ... pic/ ... waypoints/ ... *.bat ... stellar_bridge/bin/Release/Stellar.BotBridge.dll
@@ -27,6 +28,7 @@ import requests
 
 REPO = "Atriel1999/BPSR_AutoDungeon"
 ASSET = "AutoDungeon_update.zip"
+SIG_ASSET = "AutoDungeon_update.sig"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TIMEOUT = 20
 
@@ -51,7 +53,7 @@ def newer(a: str, b: str) -> bool:
 
 
 def check() -> Optional[Tuple[str, str]]:
-    """(새 버전, zip 주소). 새 버전이 없으면 None. 연결이 안 되면 예외."""
+    """(새 버전, zip 주소). 새 버전이 없거나 서명 파일이 없으면 None. 연결이 안 되면 예외."""
     from . import __version__
     r = requests.get(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=TIMEOUT,
                      headers={"Accept": "application/vnd.github+json"})
@@ -62,9 +64,9 @@ def check() -> Optional[Tuple[str, str]]:
     tag = str(data.get("tag_name", "")).lstrip("vV")
     if not tag or not newer(tag, __version__):
         return None
-    for a in data.get("assets", []):
-        if a.get("name") == ASSET:
-            return tag, str(a.get("browser_download_url"))
+    names = {a.get("name"): str(a.get("browser_download_url")) for a in data.get("assets", [])}
+    if ASSET in names and SIG_ASSET in names:
+        return tag, names[ASSET]
     return None
 
 
@@ -110,11 +112,19 @@ def apply(url: str, plugin_now: str) -> str:
     """zip 을 받아 넣는다. 사용자에게 보여줄 한 줄을 돌려준다. 실패하면 예외."""
     r = requests.get(url, timeout=120)
     r.raise_for_status()
+    s = requests.get(url.rsplit("/", 1)[0] + "/" + SIG_ASSET, timeout=TIMEOUT)
+    s.raise_for_status()
+    from . import signature
+    ok, signed_version, why = signature.check(r.content, s.text)
+    if not ok:
+        raise ValueError(f"서명 확인 실패 - {why}. 업데이트하지 않았습니다")
     z = zipfile.ZipFile(io.BytesIO(r.content))
     names = set(z.namelist())
     if "manifest.json" not in names or "bpsr_runner/__init__.py" not in names:
         raise ValueError("업데이트 파일이 올바르지 않습니다")
     manifest = json.loads(z.read("manifest.json").decode("utf-8"))
+    if str(manifest.get("version")) != signed_version:
+        raise ValueError("서명의 버전과 파일의 버전이 다릅니다. 업데이트하지 않았습니다")
     root = os.path.realpath(ROOT)
     added = 0
     for name in sorted(names):
