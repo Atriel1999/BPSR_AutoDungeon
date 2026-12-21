@@ -837,8 +837,9 @@ class PanelApp:
         options = []
         rec_diffs = self._diffs(self.rec_dungeon)
         for d in rec_diffs:
-            n = rec.existing_count(self.rec_dungeon, d)
-            options.append(DIFFICULTY_LABEL[d] + (f" (지금 {n}개)" if n else " (없음)"))
+            # 고를 수 있는 경로 파일이 몇 개인지 (점 개수가 아니라)
+            n = len(routes.local_routes(self.rec_dungeon, d, self.waypoint_dir))
+            options.append(DIFFICULTY_LABEL[d] + (f" (경로 {n}개)" if n else " (없음)"))
         return [
             self._dungeon_row("rec_dungeon", self.rec_dungeon, True),
             {"id": "rec_difficulty", "label": "난이도", "kind": "dropdown", "options": options,
@@ -850,5 +851,5 @@ class PanelApp:
             {"id": "rec_start", "kind": "button", "text": "녹화 시작", "filled": True,
              "enabled": not busy},
             {"kind": "text", "text": "던전 안 시작 지점에서 누르고 보스방 입구까지 걸어가세요. "
-                                     "저장하면 기존 파일은 waypoints/backup 으로 옮겨집니다."},
+                                     "저장하면 기존 파일은 '이전 파일'로 남아 실행 탭의 '경로'에서 다시 고를 수 있습니다."},
         ]
