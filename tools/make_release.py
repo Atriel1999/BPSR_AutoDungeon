@@ -75,6 +75,10 @@ def main() -> int:
         print("signing failed")
         return 2
 
+    # install window (one cmd file with the background picture)
+    import make_installer
+    print(make_installer.build(dist))
+
     if python_dir:
         full_zip = os.path.join(dist, "AutoDungeon.zip")
         with zipfile.ZipFile(full_zip, "w", zipfile.ZIP_DEFLATED) as z:
