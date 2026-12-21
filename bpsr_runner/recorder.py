@@ -215,7 +215,7 @@ class Recorder:
 
     # --- 저장 ---------------------------------------------------------------
 
-    def save(self) -> Tuple[bool, str]:
+    def save(self, recorder: str = "") -> Tuple[bool, str]:
         """파일로 저장한다. (성공 여부, 로그에 남길 말).
 
         같은 이름의 파일이 있으면 지우지 않고 backup 폴더로 옮긴다. 잘 돌던 경로를
@@ -237,6 +237,7 @@ class Recorder:
                 "dungeon": self.file_id,
                 "difficulty": self.difficulty,
                 "local": True,           # 이 PC에서 녹화했다 (routes.py 가 '내 녹화'로 보여준다)
+                "recorder": recorder,    # 녹화한 캐릭터 이름. 이 이름으로 접속했을 때만 저장소에 올릴 수 있다
             },
             "positions": self.points,
         }

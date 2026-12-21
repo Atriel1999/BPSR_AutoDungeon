@@ -93,6 +93,7 @@ class PanelApp:
         self.sh_dungeon = settings.dungeon
         self.sh_difficulty = settings.difficulty
         self.sh_note = ""
+        self.sh_title = ""                           # 저장소에 올릴 때 붙일 이름
         self.sh_job: Optional[routes.Job] = None
         # --- 웨이포인트 받기 창 ---
         self.my_class: Optional[dict] = None         # 게임에서 읽은 내 직업 (bridge.my_class)
@@ -292,7 +293,7 @@ class PanelApp:
 
         # ----- 공유 -----
         if event_id.startswith("sh_") or event_id == "update":
-            self._handle_share(event_id, index)
+            self._handle_share(event_id, index, value)
             return
 
         # ----- 실행 -----
@@ -399,7 +400,7 @@ class PanelApp:
             self.tell(rec.undo())
         elif event_id == "rec_save":
             file_id, difficulty = rec.file_id, rec.difficulty
-            ok, msg = rec.save()
+            ok, msg = rec.save(self.char_name)
             self.tell(msg)
             if ok:
                 # 방금 녹화한 것으로 돌게 한다 (받은 경로를 고르고 있었더라도)
@@ -421,7 +422,7 @@ class PanelApp:
         self.sh_note = note
         self.say("[공유] " + note)
 
-    def _handle_share(self, event_id: str, index) -> None:
+    def _handle_share(self, event_id: str, index, value: str = "") -> None:
         s = self.settings
         pool = self.dungeons()
         if event_id == "update":
@@ -443,6 +444,9 @@ class PanelApp:
         if self.sh_job is not None and self.sh_job.busy or self.dl_job is not None and self.dl_job.busy:
             self.sh_note = "저장소와 주고받는 중입니다. 잠시 뒤에 다시 누르세요."
             return
+        if event_id == "sh_title":
+            self.sh_title = (value or "").strip()[:routes.MAX_TITLE]
+            return
         if event_id == "sh_best":
             self._best_one(routes.key_of(self.sh_dungeon, self.sh_difficulty))
             return
@@ -452,10 +456,7 @@ class PanelApp:
         except (IndexError, ValueError):
             return
         fid, diff = self.sh_dungeon, self.sh_difficulty
-        if event_id.startswith("sh_put_") and r.kind != "shared" and not r.shared_id:
-            if not self.char_name:
-                self.sh_note = "캐릭터 이름을 아직 못 읽었습니다. 게임에 접속한 뒤 다시 누르세요."
-                return
+        if event_id.startswith("sh_put_") and self._can_put(r):
             self.sh_note = "올리는 중..."
 
             def put(rid, err):
@@ -463,10 +464,11 @@ class PanelApp:
                     self._sh_done(f"올리지 못했습니다: {err}")
                 else:
                     self._sh_done("저장소에 올렸습니다.")
+                    self.sh_title = ""
                     self.dl_all, self.dl_tried = None, False    # 저장소 창 목록도 새로
             self.sh_job = routes.Job(
                 lambda: routes.upload(r.name, fid, diff, self.char_name, s.device_id, self.waypoint_dir,
-                                      self.my_class), put)
+                                      self.my_class, self.sh_title), put)
         elif event_id.startswith("sh_del_") and r.kind != "shared" and r.shared_id:
             self.sh_note = "저장소에서 내리는 중..."
 
@@ -478,6 +480,11 @@ class PanelApp:
                     self._sh_done("저장소에서 내렸습니다 (내 PC의 파일은 그대로입니다).")
                     self.dl_all, self.dl_tried = None, False
             self.sh_job = routes.Job(lambda: routes.delete(r.shared_id, s.device_id), gone)
+
+    def _can_put(self, r: routes.RouteFile) -> bool:
+        """저장소에 올릴 수 있나: 이 PC에서 지금 캐릭터 이름으로 녹화했고 아직 안 올린 것만."""
+        return (r.kind != "shared" and not r.shared_id and bool(self.char_name)
+                and r.recorder == self.char_name)
 
     def _share_rows(self) -> List[dict]:
         pool = self.dungeons()
@@ -493,14 +500,16 @@ class PanelApp:
         items = self._sh_items()
         if not items:
             rows.append({"kind": "text", "text": "이 던전·난이도는 가진 웨이포인트가 없습니다."})
+        if any(self._can_put(r) for r in items):
+            rows.append({"kind": "text", "text": f"올릴 때 붙일 이름 ({routes.MAX_TITLE}자까지, 비워도 됨)"})
+            rows.append({"id": "sh_title", "kind": "input", "text": self.sh_title, "enabled": not busy})
         for i, r in enumerate(items):
-            if r.kind == "shared":
-                buttons = []                      # 받은 것: 이미 서버에 있다
-            elif r.shared_id:
+            if r.kind != "shared" and r.shared_id:
                 buttons = [{"id": f"sh_del_{i}", "text": "저장소에서 내리기", "enabled": not busy}]
+            elif self._can_put(r):
+                buttons = [{"id": f"sh_put_{i}", "text": "저장소에 올리기", "filled": True, "enabled": not busy}]
             else:
-                buttons = [{"id": f"sh_put_{i}", "text": "저장소에 올리기", "filled": True,
-                            "enabled": not busy and bool(self.char_name)}]
+                buttons = []                      # 받은 것, 예전 파일, 다른 캐릭터로 녹화한 것
             rows.append({"kind": "entry", "text": r.label, "buttons": buttons})
         if self.sh_note:
             rows.append({"kind": "text", "text": self.sh_note[:120]})
@@ -685,10 +694,11 @@ class PanelApp:
         for it in items:
             rid = str(it.get("id"))
             c, f = routes.tally(it)
-            head = ("★추천 · " if best is it else "") + f"{it.get('uploader', '?')}"
+            head = (("★추천 · " if best is it else "") + (f"{it['title']} · " if it.get("title") else "")
+                    + f"{it.get('uploader', '?')}")
             who = routes.class_text(it)
             text = (f"{head}" + (f" · {who}" if who else "") + f" · {routes.when(it.get('created', ''))}"
-                    f" · 점 {it.get('points', 0)}개 · 전체 {self._rate(c, f)}")
+                    f" · 점 {it.get('points', 0)}개 · {('전체 ' + self._rate(c, f)) if c + f else '기록 없음'}")
             buttons = [{"id": f"dl_get_{rid}", "text": "받음" if rid in have else "받기",
                         "filled": rid not in have, "enabled": not busy and rid not in have}]
             if it.get("mine"):

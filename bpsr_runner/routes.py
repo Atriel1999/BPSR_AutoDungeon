@@ -29,6 +29,7 @@ SERVER = "https://bpsr-routes.bpsr-relay.workers.dev"
 GUILD_KEY = "bpsr-guild-routes-1"
 TIMEOUT = 15
 MAX_UPLOAD = 600 * 1024
+MAX_TITLE = 20
 
 
 class RouteFile(NamedTuple):
@@ -36,6 +37,7 @@ class RouteFile(NamedTuple):
     kind: str           # "mine" / "backup" / "shared"
     label: str
     shared_id: str      # 서버의 번호 (받았거나 내가 올린 것). 없으면 ""
+    recorder: str = ""  # 녹화한 캐릭터 이름 (이 PC에서 녹화했을 때만)
 
 
 def key_of(file_id: str, difficulty: str) -> str:
@@ -82,6 +84,11 @@ def rate_text(clears: int, fails: int) -> str:
     return f"클리어 {round(clears * 100 / total)}% ({total}판)"
 
 
+def _recorder(meta: dict) -> str:
+    """이 PC에서 녹화한 파일이면 녹화한 캐릭터 이름 (이름이 적히기 전의 녹화는 "")."""
+    return str(meta.get("recorder") or "") if meta.get("local") else ""
+
+
 def local_routes(file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> List[RouteFile]:
     """이 던전·난이도로 고를 수 있는 경로 파일. 녹화 → 받은 것 → 이전 녹화(새 것부터) 순서."""
     key = key_of(file_id, difficulty)
@@ -92,20 +99,26 @@ def local_routes(file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> Lis
         up = str(m.get("uploaded_id") or "")
         # 프로그램에 들어 있던 경로와 이 PC에서 녹화한 것을 구별한다 (녹화가 local 을 적는다)
         who = "내 녹화" if m.get("local") else "예전 파일"
+        title = f"{m['title']} · " if m.get("title") else ""
         out.append(RouteFile(key + ".json", "mine",
-                             f"{who} · {_date(m.get('recorded_at', ''))}" + (" · 올림" if up else ""), up))
+                             f"{title}{who} · {_date(m.get('recorded_at', ''))}" + (" · 올림" if up else ""), up,
+                             _recorder(m)))
     for path in sorted(glob.glob(os.path.join(glob.escape(base), glob.escape(key) + "@*.json"))):
         m = _meta(path)
         sh = m.get("shared") if isinstance(m.get("shared"), dict) else {}
+        title = f"{sh['title']} · " if sh.get("title") else ""
         out.append(RouteFile(os.path.basename(path), "shared",
-                             f"{sh.get('uploader', '?')} · {_date(sh.get('created', ''))} · 받음",
+                             f"{title}{sh.get('uploader', '?')} · {_date(sh.get('created', ''))} · 받음",
                              str(sh.get("id", ""))))
     backups = glob.glob(os.path.join(glob.escape(os.path.join(base, "backup")), glob.escape(key) + ".*.json"))
     for path in sorted(backups, reverse=True):
         name = os.path.basename(path)
-        up = str(_meta(path).get("uploaded_id") or "")
+        m = _meta(path)
+        up = str(m.get("uploaded_id") or "")
+        title = f"{m['title']} · " if m.get("title") else ""
         out.append(RouteFile("backup/" + name, "backup",
-                             f"이전 파일 · {_stamp_date(name)}" + (" · 올림" if up else ""), up))
+                             f"{title}이전 파일 · {_stamp_date(name)}" + (" · 올림" if up else ""), up,
+                             _recorder(m)))
     return out
 
 
@@ -237,7 +250,8 @@ def download(item: dict, file_id: str, difficulty: str, base: str = WAYPOINT_DIR
         raise ServerError("받은 파일이 웨이포인트 형식이 아닙니다")
     meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
     meta.pop("uploaded_id", None)
-    meta["shared"] = {"id": rid, "uploader": item.get("uploader", ""), "created": item.get("created", "")}
+    meta["shared"] = {"id": rid, "uploader": item.get("uploader", ""), "created": item.get("created", ""),
+                      "title": item.get("title", "")}
     data["metadata"] = meta
     name = f"{key_of(file_id, difficulty)}@{rid}.json"
     os.makedirs(base, exist_ok=True)
@@ -247,7 +261,7 @@ def download(item: dict, file_id: str, difficulty: str, base: str = WAYPOINT_DIR
 
 
 def upload(name: str, file_id: str, difficulty: str, uploader: str, device: str,
-           base: str = WAYPOINT_DIR, my: Optional[dict] = None) -> str:
+           base: str = WAYPOINT_DIR, my: Optional[dict] = None, title: str = "") -> str:
     """내 녹화 하나를 올린다. 서버 번호를 돌려주고, 파일에도 적어 둔다 (클리어 기록을 보내려고)."""
     path = os.path.join(base, name)
     with open(path, encoding="utf-8") as f:
@@ -256,14 +270,19 @@ def upload(name: str, file_id: str, difficulty: str, uploader: str, device: str,
         raise ServerError("파일이 너무 큽니다")
     data = json.loads(text)
     meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    if not meta.get("local") or meta.get("recorder") != uploader:
+        raise ServerError("내 캐릭터 이름으로 녹화한 웨이포인트만 올릴 수 있습니다")
+    title = title.strip()[:MAX_TITLE]
     my = my or {}
-    body = {"key": key_of(file_id, difficulty), "uploader": uploader, "device": device,
+    body = {"key": key_of(file_id, difficulty), "uploader": uploader, "device": device, "title": title,
             "role": my.get("role", 0), "cls_id": my.get("cls_id", 0), "cls": my.get("cls", ""),
             "spec": my.get("spec", ""),
             "route": {"metadata": {k: v for k, v in meta.items() if k not in ("uploaded_id", "shared")},
                       "positions": data.get("positions", [])}}
     rid = str(_call("POST", "/routes", data=json.dumps(body, ensure_ascii=False).encode("utf-8"))["id"])
     meta["uploaded_id"] = rid
+    if title:
+        meta["title"] = title
     data["metadata"] = meta
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
