@@ -214,8 +214,18 @@ function ShowLog([string[]]$lines) {
 function Start-Install {
     $chosen = @(); for ($i = 0; $i -lt $boxes.Count; $i++) { if ($boxes[$i].Checked) { $chosen += $clients[$i] } }
     if ($chosen.Count -eq 0) { $status.Text = '설치할 게임을 골라 주세요.'; return }
-    if (-not $env:BPSR_INSTALLER_TEST -and (Get-Process -Name 'StarASIA*' -ErrorAction SilentlyContinue)) {
-        $status.Text = '게임이 켜져 있어요. 게임을 완전히 끄고 [설치]를 다시 눌러 주세요.'; return
+    # only the picked games must be closed (the other client may stay open)
+    $on = @()
+    if (-not $env:BPSR_INSTALLER_TEST) {
+        foreach ($proc in @(Get-Process -Name 'StarASIA*' -ErrorAction SilentlyContinue)) {
+            $exe = $null; try { $exe = $proc.Path } catch { }
+            foreach ($c in $chosen) {
+                if (-not $exe -or $exe.StartsWith($c.Dir + '\', [StringComparison]::OrdinalIgnoreCase)) { $on += $c.Name }
+            }
+        }
+    }
+    if ($on.Count) {
+        $status.Text = "켜져 있는 게임이 있어요: $((@($on | Select-Object -Unique)) -join ', '). 그 게임을 끄고 [설치]를 다시 눌러 주세요."; return
     }
     $script:busy = $true; $go.Enabled = $false; $cancel.Enabled = $false
     foreach ($ctl in @($card.Controls)) { if ($ctl -ne $cardHead -and $ctl -ne $logLbl) { $ctl.Visible = $false } }

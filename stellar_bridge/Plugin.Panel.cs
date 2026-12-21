@@ -92,7 +92,8 @@ public sealed partial class Plugin
         public string Title = "", Status = "", Tone = "";
         public string[] Lines = Array.Empty<string>();
         public UiTab[] Tabs = Array.Empty<UiTab>();
-        public UiWin? Win;
+        public UiWin? Win;                  // waypoint storage window
+        public UiWin? Win2;                 // seal shop order window
         public string[] Log = Array.Empty<string>();
     }
 
@@ -174,13 +175,18 @@ public sealed partial class Plugin
                 tabs.Add(tab);
             }
         m.Tabs = tabs.ToArray();
-        if (root.TryGetProperty("window", out JsonElement w) && w.ValueKind == JsonValueKind.Object)
-        {
-            m.Win = new UiWin { Title = Str(w, "title"), Lines = Strings(w, "lines", MaxLines), Rows = ParseRows(w, MaxWinRows) };
-            if (w.TryGetProperty("open", out JsonElement op) && op.ValueKind == JsonValueKind.Number && op.TryGetInt32(out int n))
-                m.Win.Open = n;
-        }
+        m.Win = ParseWin(root, "window");
+        m.Win2 = ParseWin(root, "window2");
         return m;
+    }
+
+    private static UiWin? ParseWin(JsonElement root, string key)
+    {
+        if (!root.TryGetProperty(key, out JsonElement w) || w.ValueKind != JsonValueKind.Object) return null;
+        var win = new UiWin { Title = Str(w, "title"), Lines = Strings(w, "lines", MaxLines), Rows = ParseRows(w, MaxWinRows) };
+        if (w.TryGetProperty("open", out JsonElement op) && op.ValueKind == JsonValueKind.Number && op.TryGetInt32(out int n))
+            win.Open = n;
+        return win;
     }
 
     private static UiRow[] ParseRows(JsonElement o, int max)
@@ -253,6 +259,7 @@ public sealed partial class Plugin
         if (stop) RequestStop();                 // works even if the bot has stopped listening
         // "win_open" shows the second window right away (the bot still gets the event, to fill it)
         if (id == "win_open") { try { _winControl?.SetVisible(true); } catch { } }
+        if (id == "shop_open") { try { _shopControl?.SetVisible(true); } catch { } }
         if (id.Length == 0 || _uiEvents.Count >= 200) return;
         _uiEvents.Enqueue(new UiEvent(id, value));
     }
@@ -466,17 +473,14 @@ public sealed partial class Plugin
         }, Gap: 6f);
     }
 
-    private UiWin? WinNow() => Ui()?.Win;
-
-    private UiRow? WinRowAt(int i)
+    /// <summary>A side window (waypoint storage, seal shop order): a few lines on top and a scrolling list of rows.</summary>
+    private HudElement BuildWin(Func<UiWin?> WinNow)
     {
-        UiWin? w = WinNow();
-        return w != null && i < w.Rows.Length ? w.Rows[i] : null;
-    }
-
-    /// <summary>The second window: a few lines on top and a scrolling list of rows.</summary>
-    private HudElement BuildWin()
-    {
+        UiRow? WinRowAt(int i)
+        {
+            UiWin? w = WinNow();
+            return w != null && i < w.Rows.Length ? w.Rows[i] : null;
+        }
         var lines = new HudElement[MaxLines];
         for (int i = 0; i < MaxLines; i++)
         {

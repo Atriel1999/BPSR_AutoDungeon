@@ -254,6 +254,7 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
     season_known, season_retry = False, 0.0
     dessert_at = 0.0
     seal_at = 0.0
+    shop_wait = 0.0                     # 상점 목록을 기다리는 중이면 그 마감 시각
     class_at = 0.0
     tag_check_at = 0.0
     jump_capture = False        # 녹화 중 점프 잡기가 게임에 켜져 있다
@@ -267,7 +268,7 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
             found = updater.check()
             if found:
                 app.update_version, update["url"] = found
-                say(f"[업데이트] 새 버전 v{found[0]} 이 있습니다. 패널의 '공유' 탭에서 받을 수 있습니다.")
+                say(f"[업데이트] 새 버전 v{found[0]} 이 있습니다. 패널 맨 위의 [업데이트] 버튼으로 받을 수 있습니다.")
         except Exception as e:
             say(f"[업데이트] 확인하지 못했습니다: {type(e).__name__}")
         finally:
@@ -411,6 +412,21 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
                             seal_at = time.time() + 10.0
                             from .shop import SEAL_ITEM
                             app.seals = bridge.item_count(SEAL_ITEM)
+                        # 구매 순서 창의 상점 목록: 창을 열거나 [다시 받기]를 누르면 받는다 (몇 초 걸린다)
+                        if app.want_shop:
+                            app.want_shop = False
+                            bridge.season_shop_fetch()
+                            shop_wait = time.time() + 8.0
+                        if shop_wait:
+                            from .shop import SEAL_ITEM
+                            got = bridge.season_shop_list(SEAL_ITEM)
+                            if got is not None:
+                                shop_wait = 0.0
+                                app.shop_items = got
+                                app.shop_note = f"상점 상품 {len(got)}개" if got else "인장으로 살 수 있는 상품이 없습니다"
+                            elif time.time() > shop_wait:
+                                shop_wait = 0.0
+                                app.shop_note = "상점 목록을 받지 못했습니다. [상점 목록 받기]를 다시 눌러 주세요."
                         # 봇이 비정상으로 끝나면 파티 설명에 표시가 남는다. 파티원 봇이 그걸 보고
                         # 손으로 들어간 판을 따라 돌지 않게, 도는 중이 아닐 때 보이면 지운다.
                         if app.role == "leader" and not app.running() and time.time() >= tag_check_at:

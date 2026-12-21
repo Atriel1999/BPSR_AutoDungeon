@@ -31,7 +31,8 @@ public sealed partial class Plugin
     private const string IconCacheFile = "launcher_icon_v1.png";
 
     private IWindowControl? _window;
-    private IWindowControl? _winControl;     // the second window (Plugin.Panel.cs BuildWin)
+    private IWindowControl? _winControl;     // waypoint storage window (Plugin.Panel.cs BuildWin)
+    private IWindowControl? _shopControl;    // seal shop order window
     private IDisposable? _launcherEntry;
 
     // main thread only
@@ -207,8 +208,21 @@ public sealed partial class Plugin
                 { Draggable = true, Closable = true, StartVisible = false,
                   ShouldRender = () => _services.ClientState.Phase == GamePhase.World
                                        && (_services.ClientState.UiState & GameUIState.Loading) == 0 },
-                Root: BuildWin(),
+                Root: BuildWin(() => Ui()?.Win),
                 OnClose: () => _winControl?.SetVisible(false)));
+
+            _shopControl = _services.Windows.Register(new WindowRegistration(
+                Spec: new WindowSpec(
+                    Id:          "autodungeon.shop",
+                    Title:       "공명 인장 구매 순서",
+                    DefaultRect: new WindowRect(_services.Framework.ScreenWidth - (PanelWidth + WinWidth + 40f), 160f, WinWidth, 0f),
+                    Category:    WindowCategory.Tools,
+                    Style:       WindowPanelStyle.GlassMenu)
+                { Draggable = true, Closable = true, StartVisible = false,
+                  ShouldRender = () => _services.ClientState.Phase == GamePhase.World
+                                       && (_services.ClientState.UiState & GameUIState.Loading) == 0 },
+                Root: BuildWin(() => Ui()?.Win2),
+                OnClose: () => _shopControl?.SetVisible(false)));
 
             RegisterLauncher();
         }
@@ -236,6 +250,7 @@ public sealed partial class Plugin
         try { _launcherEntry?.Dispose(); } catch { }
         try { _window?.Remove(); } catch { }
         try { _winControl?.Remove(); } catch { }
+        try { _shopControl?.Remove(); } catch { }
     }
 
     private void RequestStop()

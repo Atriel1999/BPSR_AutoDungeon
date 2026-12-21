@@ -20,6 +20,9 @@ class BotSettings:
     cheerup_treat: bool = False          # 응원 간식 사용
     # 공명 인장(시즌 엘리트 포인트)이 200개가 되면 판과 판 사이에 엘리트 상점에서 산다 (shop.py).
     seal_shop: bool = True
+    # 구매 순서 창에서 정한 것. seal_order = 상품('이름|제한종류') 순서, seal_buy = 살 상품 (None = 기본).
+    seal_order: list = field(default_factory=list)
+    seal_buy: Optional[list] = None
     # 던전 시작 전에 고를 서약 (시즌 4 던전의 기둥 다섯 개): 치명타/행운/속공/숙련/만능. 빈 값 = 고르지 않음.
     oath: str = ""
 

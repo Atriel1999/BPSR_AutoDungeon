@@ -43,15 +43,41 @@ def _inside(path: str, folder: str) -> bool:
     return p == f or p.startswith(f.rstrip("\\/") + os.sep)
 
 
-def game_running() -> bool:
+def running_game_dirs() -> list:
+    """켜져 있는 게임 프로그램(StarASIA*)의 폴더들."""
     if os.environ.get("BPSR_INSTALLER_TEST"):
-        return False                      # test runs (sandbox folders) while the real game is open
+        return []                         # test runs (sandbox folders) while the real game is open
     try:
         out = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True,
                              timeout=15, creationflags=0x08000000).stdout
     except (OSError, subprocess.SubprocessError):
-        return False
-    return any(line.strip('"').lower().startswith("starasia") for line in out.splitlines())
+        return []
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    dirs = []
+    for line in out.splitlines():
+        cols = [c.strip('"') for c in line.split('","')]
+        if len(cols) < 2 or not cols[0].lower().startswith("starasia"):
+            continue
+        h = k32.OpenProcess(0x1000, False, int(cols[1]))    # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            dirs.append("?")              # running, but its folder is unknown
+            continue
+        try:
+            buf = ctypes.create_unicode_buffer(1024)
+            size = ctypes.c_ulong(len(buf))
+            dirs.append(os.path.dirname(buf.value) if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)) else "?")
+        finally:
+            k32.CloseHandle(h)
+    return dirs
+
+
+def game_running(games: list) -> list:
+    """고른 게임 중 켜져 있는 것. 다른 게임이 켜져 있는 것은 상관없다 (Steam판·공식판 따로)."""
+    running = running_game_dirs()
+    if "?" in running:
+        return list(games)                # can't tell which one: be safe
+    return [g for g in games if any(_inside(r, g) for r in running)]
 
 
 # --- 1. 공용 폴더에 깔기 ---------------------------------------------------------
@@ -243,9 +269,6 @@ def main(argv=None) -> int:
         pass
     print("오토던전 설치")
     print(f"  설치할 곳: {TARGET}")
-    if game_running():
-        print("게임이 켜져 있습니다. 게임을 완전히 끄고 다시 실행하세요.")
-        return 2
     if not os.path.isfile(os.path.join(PACKAGE, "python", "python.exe")):
         print("이 묶음에 python 폴더가 없습니다. python 이 들어 있는 묶음(AutoDungeon.zip)을 받아 주세요.")
         return 1
@@ -269,6 +292,13 @@ def main(argv=None) -> int:
         used = [g for g in games if os.path.isfile(os.path.join(g, "stellar", "plugins", "botbridge", "agent.json"))
                 or os.path.isdir(os.path.join(g, "stellar", "plugins", "AutoDungeon"))]
         games = used or [ip._choose(games)]
+
+    on = game_running(games)
+    if on:
+        for g in on:
+            print(f"게임이 켜져 있습니다: {g}")
+        print("이 게임을 완전히 끄고 다시 실행하세요. (다른 게임은 켜져 있어도 됩니다)")
+        return 2
 
     if not _same(PACKAGE, TARGET):
         print(f"[1/4] 공용 폴더에 복사하는 중... (파일이 많아 1~2분 걸릴 수 있습니다)")
