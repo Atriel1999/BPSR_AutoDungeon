@@ -39,6 +39,9 @@ public sealed partial class Plugin
 {
     private const int MaxTabs = 5, MaxRows = 16, MaxLines = 4, MaxLog = 40, MaxRowButtons = 3;
     private const float PanelWidth = 400f, LabelWidth = 92f, ControlWidth = 268f;
+    // Second window ("windows" in the model): a scrolling list, e.g. waypoints to download.
+    private const int MaxWinRows = 80;
+    private const float WinWidth = 560f, WinListHeight = 460f, EntryButtonsWidth = 150f;
 
     private UiModel? _ui;                                   // written by the HTTP thread
     private long _agentSeenTicks;                           // last /ui/* request
@@ -76,11 +79,20 @@ public sealed partial class Plugin
         public UiRow[] Rows = Array.Empty<UiRow>();
     }
 
+    private sealed class UiWin
+    {
+        public string Title = "";
+        public string[] Lines = Array.Empty<string>();
+        public UiRow[] Rows = Array.Empty<UiRow>();
+        public int Open;                    // bumped by the bot to show the window
+    }
+
     private sealed class UiModel
     {
         public string Title = "", Status = "", Tone = "";
         public string[] Lines = Array.Empty<string>();
         public UiTab[] Tabs = Array.Empty<UiTab>();
+        public UiWin? Win;
         public string[] Log = Array.Empty<string>();
     }
 
@@ -158,40 +170,51 @@ public sealed partial class Plugin
             {
                 if (tabs.Count >= MaxTabs) break;
                 var tab = new UiTab { Name = Str(t, "name"), Log = Flag(t, "log") };
-                var rows = new List<UiRow>();
-                if (t.TryGetProperty("rows", out JsonElement rowArr) && rowArr.ValueKind == JsonValueKind.Array)
-                    foreach (JsonElement r in rowArr.EnumerateArray())
-                    {
-                        if (rows.Count >= MaxRows) break;
-                        var row = new UiRow
-                        {
-                            Id = Str(r, "id"), Label = Str(r, "label"), Kind = Str(r, "kind", "text"),
-                            Text = Str(r, "text"), Options = Strings(r, "options", 64),
-                            Suffix = Str(r, "suffix"), Editable = Flag(r, "editable"),
-                            Enabled = Flag(r, "enabled", true), Filled = Flag(r, "filled"), Stop = Flag(r, "stop"),
-                            On = Flag(r, "on"),
-                        };
-                        if (r.TryGetProperty("index", out JsonElement ix) && ix.ValueKind == JsonValueKind.Number
-                            && ix.TryGetInt32(out int index)) row.Index = index;
-                        var buttons = new List<UiButton>();
-                        if (r.TryGetProperty("buttons", out JsonElement bArr) && bArr.ValueKind == JsonValueKind.Array)
-                            foreach (JsonElement b in bArr.EnumerateArray())
-                            {
-                                if (buttons.Count >= MaxRowButtons) break;
-                                buttons.Add(new UiButton
-                                {
-                                    Id = Str(b, "id"), Text = Str(b, "text"),
-                                    Enabled = Flag(b, "enabled", true), Filled = Flag(b, "filled"), Stop = Flag(b, "stop"),
-                                });
-                            }
-                        row.Buttons = buttons.ToArray();
-                        rows.Add(row);
-                    }
-                tab.Rows = rows.ToArray();
+                tab.Rows = ParseRows(t, MaxRows);
                 tabs.Add(tab);
             }
         m.Tabs = tabs.ToArray();
+        if (root.TryGetProperty("window", out JsonElement w) && w.ValueKind == JsonValueKind.Object)
+        {
+            m.Win = new UiWin { Title = Str(w, "title"), Lines = Strings(w, "lines", MaxLines), Rows = ParseRows(w, MaxWinRows) };
+            if (w.TryGetProperty("open", out JsonElement op) && op.ValueKind == JsonValueKind.Number && op.TryGetInt32(out int n))
+                m.Win.Open = n;
+        }
         return m;
+    }
+
+    private static UiRow[] ParseRows(JsonElement o, int max)
+    {
+        var rows = new List<UiRow>();
+        if (o.TryGetProperty("rows", out JsonElement rowArr) && rowArr.ValueKind == JsonValueKind.Array)
+            foreach (JsonElement r in rowArr.EnumerateArray())
+            {
+                if (rows.Count >= max) break;
+                var row = new UiRow
+                {
+                    Id = Str(r, "id"), Label = Str(r, "label"), Kind = Str(r, "kind", "text"),
+                    Text = Str(r, "text"), Options = Strings(r, "options", 64),
+                    Suffix = Str(r, "suffix"), Editable = Flag(r, "editable"),
+                    Enabled = Flag(r, "enabled", true), Filled = Flag(r, "filled"), Stop = Flag(r, "stop"),
+                    On = Flag(r, "on"),
+                };
+                if (r.TryGetProperty("index", out JsonElement ix) && ix.ValueKind == JsonValueKind.Number
+                    && ix.TryGetInt32(out int index)) row.Index = index;
+                var buttons = new List<UiButton>();
+                if (r.TryGetProperty("buttons", out JsonElement bArr) && bArr.ValueKind == JsonValueKind.Array)
+                    foreach (JsonElement b in bArr.EnumerateArray())
+                    {
+                        if (buttons.Count >= MaxRowButtons) break;
+                        buttons.Add(new UiButton
+                        {
+                            Id = Str(b, "id"), Text = Str(b, "text"),
+                            Enabled = Flag(b, "enabled", true), Filled = Flag(b, "filled"), Stop = Flag(b, "stop"),
+                        });
+                    }
+                row.Buttons = buttons.ToArray();
+                rows.Add(row);
+            }
+        return rows.ToArray();
     }
 
     // ── main thread: reading the model ───────────────────────────────────────
@@ -228,6 +251,8 @@ public sealed partial class Plugin
     private void Emit(string id, string value, bool stop = false)
     {
         if (stop) RequestStop();                 // works even if the bot has stopped listening
+        // "win_open" shows the second window right away (the bot still gets the event, to fill it)
+        if (id == "win_open") { try { _winControl?.SetVisible(true); } catch { } }
         if (id.Length == 0 || _uiEvents.Count >= 200) return;
         _uiEvents.Enqueue(new UiEvent(id, value));
     }
@@ -327,39 +352,44 @@ public sealed partial class Plugin
         catch { return null; }
     }
 
-    private HudElement BuildRow(int i)
+    private HudElement BuildRow(int i) => BuildRowFor(() => RowAt(i), PanelWidth);
+
+    /// <summary>One row of a panel. <paramref name="row"/> gives the row to show (null = nothing),
+    /// <paramref name="width"/> is the width of the window it sits in.</summary>
+    private HudElement BuildRowFor(Func<UiRow?> row, float width)
     {
+        UiButton? Btn(int k) { UiRow? r = row(); return r != null && k < r.Buttons.Length ? r.Buttons[k] : null; }
         HudElement Kind(string kind, HudElement body)
-            => new ConditionalElement(() => RowAt(i)?.Kind == kind, body);
+            => new ConditionalElement(() => row()?.Kind == kind, body);
 
         var pair = new HudElement[MaxRowButtons];
         for (int b = 0; b < MaxRowButtons; b++)
         {
             int k = b;
             pair[b] = new ConditionalElement(
-                () => ButtonAt(i, k) != null,
+                () => Btn(k) != null,
                 new ButtonElement(
-                    Label:   () => ButtonAt(i, k)?.Text ?? "",
-                    OnClick: () => { UiButton? x = ButtonAt(i, k); if (x != null) Emit(x.Id, "", x.Stop); },
-                    Enabled: () => ButtonAt(i, k)?.Enabled ?? false,
-                    Active:  () => ButtonAt(i, k)?.Filled ?? false));
+                    Label:   () => Btn(k)?.Text ?? "",
+                    OnClick: () => { UiButton? x = Btn(k); if (x != null) Emit(x.Id, "", x.Stop); },
+                    Enabled: () => Btn(k)?.Enabled ?? false,
+                    Active:  () => Btn(k)?.Filled ?? false));
         }
 
         return new RowElement(new HudElement[]
         {
             new ConditionalElement(
-                () => (RowAt(i)?.Label.Length ?? 0) > 0,
-                new CellElement(new TextElement(() => RowAt(i)?.Label ?? "", Color: Muted), Width: LabelWidth)),
+                () => (row()?.Label.Length ?? 0) > 0,
+                new CellElement(new TextElement(() => row()?.Label ?? "", Color: Muted), Width: LabelWidth)),
 
-            Kind("text", new TextElement(() => RowAt(i)?.Text ?? "",
-                                         Width: PanelWidth - 30f - LabelWidth)),
+            Kind("text", new TextElement(() => row()?.Text ?? "",
+                                         Width: width - 30f - LabelWidth)),
 
             Kind("dropdown", new DropdownElement(
-                Selected: () => RowAt(i)?.Index ?? -1,
-                Options:  () => RowAt(i)?.Options ?? Array.Empty<string>(),
+                Selected: () => row()?.Index ?? -1,
+                Options:  () => row()?.Options ?? Array.Empty<string>(),
                 OnSelect: picked =>
                 {
-                    UiRow? r = RowAt(i);
+                    UiRow? r = row();
                     if (r == null || !r.Enabled) return;
                     r.Index = picked;
                     Emit(r.Id, picked.ToString());
@@ -372,38 +402,38 @@ public sealed partial class Plugin
             {
                 new ToggleElement(
                     Label:   () => "",
-                    Get:     () => RowAt(i)?.On ?? false,
+                    Get:     () => row()?.On ?? false,
                     Set:     value =>
                     {
-                        UiRow? r = RowAt(i);
+                        UiRow? r = row();
                         if (r == null) return;
                         r.On = value;
                         Emit(r.Id, value ? "1" : "0");
                     },
-                    Enabled: () => RowAt(i)?.Enabled ?? false),
-                new TextElement(() => RowAt(i)?.Text ?? ""),
+                    Enabled: () => row()?.Enabled ?? false),
+                new TextElement(() => row()?.Text ?? ""),
             }, Gap: 8f)),
 
             Kind("input", new InputElement(
-                Get:    () => RowAt(i)?.Text ?? "",
-                Submit: text => { UiRow? r = RowAt(i); if (r != null && r.Enabled) Emit(r.Id, text ?? ""); },
+                Get:    () => row()?.Text ?? "",
+                Submit: text => { UiRow? r = row(); if (r != null && r.Enabled) Emit(r.Id, text ?? ""); },
                 Width:  ControlWidth)),
 
             Kind("stepper", new RowElement(new HudElement[]
             {
-                new ButtonElement(Label: () => "-", OnClick: () => { UiRow? r = RowAt(i); if (r != null) Emit(r.Id, "-1"); },
-                                  Enabled: () => RowAt(i)?.Enabled ?? false, Width: 40f),
+                new ButtonElement(Label: () => "-", OnClick: () => { UiRow? r = row(); if (r != null) Emit(r.Id, "-1"); },
+                                  Enabled: () => row()?.Enabled ?? false, Width: 40f),
                 // The value between the buttons. When the row is "editable" it is a text field:
                 // type a number and press Enter (or click elsewhere). The field re-reads its
                 // text only when what we return changes, so the typed text is put into the row
                 // first - then the bot's corrected value ("abc" -> back to "5") is a change too.
                 new ConditionalElement(
-                    () => { UiRow? r = RowAt(i); return r != null && r.Editable && r.Enabled; },
+                    () => { UiRow? r = row(); return r != null && r.Editable && r.Enabled; },
                     new InputElement(
-                        Get:    () => RowAt(i)?.Text ?? "",
+                        Get:    () => row()?.Text ?? "",
                         Submit: typed =>
                         {
-                            UiRow? r = RowAt(i);
+                            UiRow? r = row();
                             if (r == null || !r.Enabled) return;
                             string text = (typed ?? "").Trim();
                             if (text == r.Text) return;         // leaving the field untouched is not an edit
@@ -411,21 +441,64 @@ public sealed partial class Plugin
                             Emit(r.Id, "=" + text);
                         },
                         Width: 110f) { SingleLine = true },
-                    new CellElement(new TextElement(() => RowAt(i)?.Text ?? "", Align: TextAlign.Center), Width: 110f)),
-                new ButtonElement(Label: () => "+", OnClick: () => { UiRow? r = RowAt(i); if (r != null) Emit(r.Id, "+1"); },
-                                  Enabled: () => RowAt(i)?.Enabled ?? false, Width: 40f),
-                new TextElement(() => RowAt(i)?.Suffix ?? "", Color: Muted),
+                    new CellElement(new TextElement(() => row()?.Text ?? "", Align: TextAlign.Center), Width: 110f)),
+                new ButtonElement(Label: () => "+", OnClick: () => { UiRow? r = row(); if (r != null) Emit(r.Id, "+1"); },
+                                  Enabled: () => row()?.Enabled ?? false, Width: 40f),
+                new TextElement(() => row()?.Suffix ?? "", Color: Muted),
             }, Gap: 6f)),
 
             Kind("button", new ButtonElement(
-                Label:   () => RowAt(i)?.Text ?? "",
-                OnClick: () => { UiRow? r = RowAt(i); if (r != null) Emit(r.Id, "", r.Stop); },
-                Enabled: () => RowAt(i)?.Enabled ?? false,
-                Active:  () => RowAt(i)?.Filled ?? false,
-                Width:   PanelWidth - 30f)),
+                Label:   () => row()?.Text ?? "",
+                OnClick: () => { UiRow? r = row(); if (r != null) Emit(r.Id, "", r.Stop); },
+                Enabled: () => row()?.Enabled ?? false,
+                Active:  () => row()?.Filled ?? false,
+                Width:   width - 30f)),
 
             Kind("buttons", new RowElement(pair, Gap: 6f)),
+
+            // A list line: text on the left, the row's buttons on the right.
+            Kind("entry", new RowElement(new HudElement[]
+            {
+                new CellElement(new TextElement(() => row()?.Text ?? "", Width: width - 40f - EntryButtonsWidth),
+                                Width: width - 40f - EntryButtonsWidth),
+                new RowElement(pair, Gap: 6f),
+            }, Gap: 6f)),
         }, Gap: 6f);
+    }
+
+    private UiWin? WinNow() => Ui()?.Win;
+
+    private UiRow? WinRowAt(int i)
+    {
+        UiWin? w = WinNow();
+        return w != null && i < w.Rows.Length ? w.Rows[i] : null;
+    }
+
+    /// <summary>The second window: a few lines on top and a scrolling list of rows.</summary>
+    private HudElement BuildWin()
+    {
+        var lines = new HudElement[MaxLines];
+        for (int i = 0; i < MaxLines; i++)
+        {
+            int k = i;
+            lines[i] = new TextElement(() => { UiWin? w = WinNow(); return w != null && k < w.Lines.Length ? w.Lines[k] : ""; },
+                                       Color: Muted, Width: WinWidth - 30f);
+        }
+        var rows = new HudElement[MaxWinRows];
+        for (int i = 0; i < MaxWinRows; i++)
+        {
+            int k = i;
+            rows[i] = BuildRowFor(() => WinRowAt(k), WinWidth);
+        }
+        HudElement connected = new ColumnElement(new HudElement[]
+        {
+            new TextElement(() => WinNow()?.Title ?? "", Emphasis: true),
+            new ListElement(() => WinNow()?.Lines.Length ?? 0, lines, 1, 0f, 0f),
+            new SeparatorElement(),
+            new ScrollElement(new ListElement(() => WinNow()?.Rows.Length ?? 0, rows, 1, 0f, 0f), WinListHeight),
+        }, Gap: 8f);
+        return new ConditionalElement(() => WinNow() != null, connected,
+            new TextElement(() => "오토던전 프로그램이 연결되어 있지 않습니다.", Color: Muted, Width: WinWidth - 30f));
     }
 
     private string FooterText()

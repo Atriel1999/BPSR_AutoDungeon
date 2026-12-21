@@ -31,6 +31,7 @@ public sealed partial class Plugin
     private const string IconCacheFile = "launcher_icon_v1.png";
 
     private IWindowControl? _window;
+    private IWindowControl? _winControl;     // the second window (Plugin.Panel.cs BuildWin)
     private IDisposable? _launcherEntry;
 
     // main thread only
@@ -196,6 +197,19 @@ public sealed partial class Plugin
                 Root: BuildPanel(),
                 OnClose: () => _window?.SetVisible(false)));
 
+            _winControl = _services.Windows.Register(new WindowRegistration(
+                Spec: new WindowSpec(
+                    Id:          "autodungeon.list",
+                    Title:       "오토던전 - 웨이포인트 받기",
+                    DefaultRect: new WindowRect(_services.Framework.ScreenWidth - (PanelWidth + WinWidth + 40f), 120f, WinWidth, 0f),
+                    Category:    WindowCategory.Tools,
+                    Style:       WindowPanelStyle.GlassMenu)
+                { Draggable = true, Closable = true, StartVisible = false,
+                  ShouldRender = () => _services.ClientState.Phase == GamePhase.World
+                                       && (_services.ClientState.UiState & GameUIState.Loading) == 0 },
+                Root: BuildWin(),
+                OnClose: () => _winControl?.SetVisible(false)));
+
             RegisterLauncher();
         }
         catch (Exception ex)
@@ -221,6 +235,7 @@ public sealed partial class Plugin
         StopAgent();
         try { _launcherEntry?.Dispose(); } catch { }
         try { _window?.Remove(); } catch { }
+        try { _winControl?.Remove(); } catch { }
     }
 
     private void RequestStop()

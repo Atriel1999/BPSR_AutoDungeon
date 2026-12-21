@@ -254,6 +254,7 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
     season_known, season_retry = False, 0.0
     dessert_at = 0.0
     seal_at = 0.0
+    class_at = 0.0
     tag_check_at = 0.0
     jump_capture = False        # 녹화 중 점프 잡기가 게임에 켜져 있다
     update = {"url": "", "busy": False, "done": False}
@@ -387,6 +388,17 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
                     app.set_role(party_role_of(st))
                     if st.get("char_name"):
                         app.char_name = str(st.get("char_name"))
+                    # 직업 (웨이포인트를 올릴 때와 판 결과를 직업별로 셀 때). 바꿀 수 있어서 30초마다.
+                    if st.get("in_world") and not st.get("ui_loading") and time.time() >= class_at:
+                        class_at = time.time() + 30.0
+                        try:
+                            my = bridge.my_class()
+                            if my:
+                                app.my_class = my
+                                from . import routes as _routes
+                                _routes.MY_CLASS = my
+                        except LuaError:
+                            pass
                     if st.get("in_world") and not st.get("ui_loading"):
                         app.dessert = bridge.dessert_state()
                         # 공명 인장 개수 (자동 구매 스위치 옆에 보여준다). 자주 바뀌지 않아 10초마다.

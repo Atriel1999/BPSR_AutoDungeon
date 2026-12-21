@@ -580,6 +580,45 @@ class MoveBridge:
         except ValueError:
             raise LuaError(f"디저트 상태를 읽지 못했습니다: {text!r}")
 
+    # My class: id, role (game table "Talent": 1 dps / 2 heal / 3 tank), class name, spec number, spec name.
+    # Checked in game 12-22 (run_my_class.lua / run_class_table.lua). Also every class's name and role.
+    _CLASS_LUA = (
+        "local o = {} "
+        "local function C(v) if type(v) == 'string' then return v end "
+        "local ok, x = pcall(function() return v:ToString() end) return ok and x or tostring(v) end "
+        "local t = Z.TableMgr.GetTable('ProfessionSystemTableMgr') "
+        "local pid = Z.VMMgr.GetVM('profession'):GetCurProfession() "
+        "local role, name = 0, '' "
+        "pcall(function() local r = t.GetRow(pid, true) role = r.Talent name = C(r.Name) end) "
+        "local tv = Z.VMMgr.GetVM('talent_skill') "
+        "local st, sn = 0, '' "
+        "pcall(function() st = tv.GetProfressionTalentStage(pid) end) "
+        "pcall(function() sn = C(tv.GetCurProfessionTalentStageName(pid)) end) "
+        "o[1] = table.concat({tostring(pid), tostring(role), name, tostring(st), sn}, '\\t') "
+        "for id = 1, 20 do pcall(function() local r = t.GetRow(id, true) "
+        "if r then o[#o + 1] = table.concat({tostring(id), tostring(r.Talent), C(r.Name)}, '\\t') end end) end "
+        "return table.concat(o, '\\n')"
+    )
+
+    def my_class(self) -> Optional[dict]:
+        """{"cls_id", "role", "cls", "spec_id", "spec", "names": {id: (name, role)}}. 못 읽으면 None."""
+        text = self.lua(self._CLASS_LUA) or ""
+        lines = text.split("\n")
+        try:
+            pid, role, name, st, sn = (lines[0].split("\t") + [""] * 5)[:5]
+            out = {"cls_id": int(pid), "role": int(role or 0), "cls": name,
+                   "spec_id": int(float(st or 0)), "spec": sn, "names": {}}
+        except (ValueError, IndexError):
+            return None
+        for line in lines[1:]:
+            parts = line.split("\t")
+            if len(parts) == 3:
+                try:
+                    out["names"][int(parts[0])] = (parts[2], int(parts[1] or 0))
+                except ValueError:
+                    pass
+        return out if out["cls_id"] > 0 else None
+
     def item_count(self, config_id: int) -> int:
         """가방에 있는 아이템(화폐 포함) 개수. 못 읽으면 -1."""
         try:

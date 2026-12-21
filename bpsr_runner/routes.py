@@ -1,6 +1,6 @@
-"""웨이포인트 경로 여러 개 고르기 + 길드 경로 공유 서버.
+"""웨이포인트 여러 개 고르기 + 길드 웨이포인트 공유 서버.
 
-한 던전·난이도에 경로 파일을 여러 개 둘 수 있다. 실행 탭의 '경로'에서 고른 것으로 돈다.
+한 던전·난이도에 웨이포인트 파일을 여러 개 둘 수 있다. 실행 탭의 '웨이포인트'에서 고른 것으로 돈다.
 
     waypoints/<던전>_<난이도>.json               내가 마지막으로 녹화한 것 (녹화가 저장하는 곳)
     waypoints/backup/<던전>_<난이도>.<시각>.json  그 전에 녹화했던 것 (녹화가 옮겨 둔 것)
@@ -91,14 +91,14 @@ def local_routes(file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> Lis
         m = _meta(main)
         up = str(m.get("uploaded_id") or "")
         # 프로그램에 들어 있던 경로와 이 PC에서 녹화한 것을 구별한다 (녹화가 local 을 적는다)
-        who = "내 녹화" if m.get("local") else "기본 경로"
+        who = "내 녹화" if m.get("local") else "예전 파일"
         out.append(RouteFile(key + ".json", "mine",
                              f"{who} · {_date(m.get('recorded_at', ''))}" + (" · 올림" if up else ""), up))
     for path in sorted(glob.glob(os.path.join(glob.escape(base), glob.escape(key) + "@*.json"))):
         m = _meta(path)
         sh = m.get("shared") if isinstance(m.get("shared"), dict) else {}
         out.append(RouteFile(os.path.basename(path), "shared",
-                             f"{sh.get('uploader', '?')} · {_date(sh.get('created', ''))} · 받은 경로",
+                             f"{sh.get('uploader', '?')} · {_date(sh.get('created', ''))} · 받음",
                              str(sh.get("id", ""))))
     backups = glob.glob(os.path.join(glob.escape(os.path.join(base, "backup")), glob.escape(key) + ".*.json"))
     for path in sorted(backups, reverse=True):
@@ -165,6 +165,59 @@ def _call(method: str, path: str, **kw) -> dict:
     return data
 
 
+ROLE_NAME = {1: "딜", 2: "힐", 3: "탱"}
+MIN_RUNS = 3            # 성공률을 비교할 만큼 돌았다고 보는 판 수
+
+
+def server_all(device: str = "") -> List[dict]:
+    """서버의 모든 웨이포인트 요약 (파일 내용 없이). 던전·난이도별로 묶는 것은 받는 쪽에서."""
+    return list(_call("GET", "/routes/all", params={"device": device}).get("routes", []))
+
+
+def tally(item: dict, cls_id: int = 0, role: int = 0) -> tuple:
+    """(성공, 실패): cls_id 를 주면 그 직업, role 을 주면 그 역할, 둘 다 없으면 전체."""
+    if not cls_id and not role:
+        return int(item.get("clears", 0)), int(item.get("fails", 0))
+    c = f = 0
+    for s in item.get("stats", []):
+        if (cls_id and s.get("cls_id") == cls_id) or (not cls_id and role and s.get("role") == role):
+            c += int(s.get("clears", 0))
+            f += int(s.get("fails", 0))
+    return c, f
+
+
+def recommend(items: List[dict], my: Optional[dict]) -> Optional[dict]:
+    """추천 하나. 하나뿐이면 그것. 아니면 내 직업 → 같은 역할 → 전체 순으로, MIN_RUNS 판 이상
+    돈 것끼리 성공률이 가장 높은 것. 어디에도 그만큼 돈 게 없으면 가장 최근에 올라온 것."""
+    if not items:
+        return None
+    if len(items) == 1:
+        return items[0]
+    keys = []
+    if my and my.get("cls_id"):
+        keys.append({"cls_id": my["cls_id"]})
+    if my and my.get("role"):
+        keys.append({"role": my["role"]})
+    keys.append({})
+    for k in keys:
+        scored = []
+        for it in items:
+            c, f = tally(it, **k)
+            if c + f >= MIN_RUNS:
+                scored.append((c / (c + f), c + f, it.get("created", ""), it))
+        if scored:
+            return max(scored, key=lambda x: x[:3])[3]
+    return max(items, key=lambda it: it.get("created", ""))
+
+
+def class_text(item: dict) -> str:
+    """올린 사람의 직업. 직업을 모르면 역할만."""
+    cls, spec = item.get("cls") or "", item.get("spec") or ""
+    if cls:
+        return cls + (f"({spec})" if spec else "")
+    return ROLE_NAME.get(int(item.get("role", 0) or 0), "")
+
+
 def server_list(file_id: str, difficulty: str, device: str = "") -> List[dict]:
     """[{id, uploader, created, points, clears, fails, mine}] 새 것부터."""
     return list(_call("GET", "/routes", params={"key": key_of(file_id, difficulty), "device": device}).get("routes", []))
@@ -188,7 +241,7 @@ def download(item: dict, file_id: str, difficulty: str, base: str = WAYPOINT_DIR
 
 
 def upload(name: str, file_id: str, difficulty: str, uploader: str, device: str,
-           base: str = WAYPOINT_DIR) -> str:
+           base: str = WAYPOINT_DIR, my: Optional[dict] = None) -> str:
     """내 녹화 하나를 올린다. 서버 번호를 돌려주고, 파일에도 적어 둔다 (클리어 기록을 보내려고)."""
     path = os.path.join(base, name)
     with open(path, encoding="utf-8") as f:
@@ -197,7 +250,10 @@ def upload(name: str, file_id: str, difficulty: str, uploader: str, device: str,
         raise ServerError("파일이 너무 큽니다")
     data = json.loads(text)
     meta = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
+    my = my or {}
     body = {"key": key_of(file_id, difficulty), "uploader": uploader, "device": device,
+            "role": my.get("role", 0), "cls_id": my.get("cls_id", 0), "cls": my.get("cls", ""),
+            "spec": my.get("spec", ""),
             "route": {"metadata": {k: v for k, v in meta.items() if k not in ("uploaded_id", "shared")},
                       "positions": data.get("positions", [])}}
     rid = str(_call("POST", "/routes", data=json.dumps(body, ensure_ascii=False).encode("utf-8"))["id"])
@@ -212,8 +268,14 @@ def delete(rid: str, device: str) -> None:
     _call("DELETE", f"/routes/{rid}", params={"device": device})
 
 
+# 지금 캐릭터의 직업. agent 가 게임에서 읽어 넣는다 (판 결과를 직업별로 세려고).
+MY_CLASS: Optional[dict] = None
+
+
 def report(rid: str, ok: bool, device: str) -> None:
-    _call("POST", f"/routes/{rid}/result", data=json.dumps({"ok": bool(ok), "device": device}).encode("utf-8"))
+    my = MY_CLASS or {}
+    _call("POST", f"/routes/{rid}/result", data=json.dumps(
+        {"ok": bool(ok), "device": device, "role": my.get("role", 0), "cls_id": my.get("cls_id", 0)}).encode("utf-8"))
 
 
 def report_async(path: str, ok: bool, device: str, log: Callable[[str], None] = lambda s: None) -> None:
