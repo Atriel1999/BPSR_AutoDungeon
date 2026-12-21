@@ -70,20 +70,30 @@ def check() -> Optional[Tuple[str, str]]:
     return None
 
 
-def _game_plugin_dir() -> str:
+def _game_plugin_dirs() -> list:
+    """오토던전을 쓰는 게임마다의 플러그인 폴더. game_dir.txt 에 게임 폴더가 한 줄에 하나씩 있다
+    (오토던전 하나를 Steam판과 공식판이 같이 쓸 수 있다)."""
     try:
-        with open(os.path.join(ROOT, "game_dir.txt"), encoding="utf-8") as f:
-            game = f.read().strip()
+        with open(os.path.join(ROOT, "game_dir.txt"), encoding="utf-8-sig") as f:
+            games = [line.strip() for line in f if line.strip()]
     except OSError:
-        return ""
-    path = os.path.join(game, "stellar", "plugins", "botbridge")
-    return path if os.path.isdir(path) else ""
+        return []
+    out = []
+    for game in games:
+        path = os.path.join(game, "stellar", "plugins", "botbridge")
+        if os.path.isdir(path):
+            out.append(path)
+    return out
 
 
 def _put_dll(data: bytes) -> str:
-    target_dir = _game_plugin_dir()
-    if not target_dir:
+    dirs = _game_plugin_dirs()
+    if not dirs:
         return " (게임 폴더를 몰라 플러그인은 못 바꿨습니다 - install_plugin.bat 을 실행하세요)"
+    return "".join(sorted({_put_dll_one(d, data) for d in dirs}))
+
+
+def _put_dll_one(target_dir: str, data: bytes) -> str:
     target = os.path.join(target_dir, "Stellar.BotBridge.dll")
     tmp = target + ".new"
     with open(tmp, "wb") as f:

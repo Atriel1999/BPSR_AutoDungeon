@@ -78,8 +78,9 @@ def _from_local_props() -> str:
 
 def _remembered() -> str:
     try:
-        with open(REMEMBERED, encoding="utf-8") as f:
-            return f.read().strip()
+        with open(REMEMBERED, encoding="utf-8-sig") as f:
+            lines = [x.strip() for x in f if x.strip()]
+        return lines[-1] if lines else ""         # 여러 게임이 적혀 있으면 마지막에 넣은 것
     except OSError:
         return ""
 
@@ -311,8 +312,15 @@ def main(argv=None) -> int:
     game = _choose(candidates)
     print(f"게임 폴더: {game}")
     try:
+        # 게임마다 한 줄. 이미 적힌 다른 게임은 지우지 않는다 (Steam판·공식판이 같이 쓴다).
+        try:
+            with open(REMEMBERED, encoding="utf-8-sig") as f:
+                known = [x.strip() for x in f if x.strip()]
+        except OSError:
+            known = []
+        known = [x for x in known if os.path.normcase(x) != os.path.normcase(game)] + [game]
         with open(REMEMBERED, "w", encoding="utf-8") as f:
-            f.write(game)
+            f.write("\n".join(known) + "\n")
     except OSError:
         pass
 
