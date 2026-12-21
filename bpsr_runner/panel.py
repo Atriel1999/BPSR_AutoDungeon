@@ -656,7 +656,7 @@ class PanelApp:
         return names.get(cls_id, (f"직업 {cls_id}", 0))[0] if cls_id else "직업 모름"
 
     def _rate(self, c: int, f: int) -> str:
-        return f"{round(c * 100 / (c + f))}% ({c + f}판)" if c + f else "기록 없음"
+        return f"클리어 {round(c * 100 / (c + f))}% ({c + f}판)" if c + f else "기록 없음"
 
     def _dl_rows(self) -> List[dict]:
         keys = self._dl_keys()
@@ -692,7 +692,7 @@ class PanelApp:
             buttons = [{"id": f"dl_get_{rid}", "text": "받음" if rid in have else "받기",
                         "filled": rid not in have, "enabled": not busy and rid not in have}]
             if it.get("mine"):
-                buttons.append({"id": f"dl_del_{rid}", "text": "지우기", "enabled": not busy})
+                buttons.append({"id": f"dl_del_{rid}", "text": "저장소에서 내리기", "enabled": not busy})
             rows.append({"kind": "entry", "text": text, "buttons": buttons})
             # 직업별 성공률 (내 직업이 먼저)
             parts = []
