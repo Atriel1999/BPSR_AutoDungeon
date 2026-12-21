@@ -16,11 +16,11 @@ setlocal
 cd /d "%~dp0."
 title AutoDungeon setup
 
-REM  A package that already contains python\python.exe needs no Python and no packages.
+REM  A package that already contains python\python.exe: install it into the shared folder
+REM  (%LOCALAPPDATA%\BPSR_AutoDungeon), move what an old AutoDungeon had, and connect the games.
 if exist "python\python.exe" (
     echo.
-    echo This package already contains Python. Installing the plugin only.
-    "python\python.exe" -m bpsr_runner.install_plugin %*
+    "python\python.exe" -X utf8 -m bpsr_runner.install %*
     goto end
 )
 

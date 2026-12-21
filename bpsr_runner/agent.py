@@ -27,7 +27,7 @@ import threading
 import time
 from typing import Optional
 
-from . import callbots, party_signal, updater
+from . import callbots, party_signal, routes, updater
 from .api import Position
 from .bridge import HOST, BridgeError, LuaError, MoveBridge
 from .member import MemberLoop
@@ -387,6 +387,11 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
                     from .runner import party_role_of
                     app.set_role(party_role_of(st))
                     if st.get("char_name"):
+                        if not app.char_name:
+                            # 설치할 때 예전 오토던전에서 옮겨 온 녹화에 녹화자 이름을 적는다 (한 번)
+                            n = routes.claim_migrated(str(st.get("char_name")), app.waypoint_dir)
+                            if n:
+                                say(f"[공유] 예전에 녹화한 웨이포인트 {n}개에 녹화자 '{st.get('char_name')}' 을 적었습니다")
                         app.char_name = str(st.get("char_name"))
                     # 직업 (웨이포인트를 올릴 때와 판 결과를 직업별로 셀 때). 바꿀 수 있어서 30초마다.
                     if st.get("in_world") and not st.get("ui_loading") and time.time() >= class_at:

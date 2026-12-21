@@ -52,7 +52,8 @@ def main() -> int:
         print("build the plugin first: dotnet build -c Release in stellar_bridge")
         return 1
     files = []
-    for folder in ("bpsr_runner", "pic", "waypoints"):
+    # waypoints are not shipped: they live in the waypoint storage (bpsr-routes) and are downloaded there
+    for folder in ("bpsr_runner", "pic"):
         files += list(walk(folder))
     files += [(os.path.join(ROOT, n), n) for n in TOP_FILES]
     files.append((os.path.join(ROOT, DLL), DLL))

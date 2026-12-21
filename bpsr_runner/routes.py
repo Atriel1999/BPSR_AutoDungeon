@@ -14,7 +14,9 @@
 """
 
 import glob
+import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -82,6 +84,22 @@ def rate_text(clears: int, fails: int) -> str:
     if total <= 0:
         return "기록 없음"
     return f"클리어 {round(clears * 100 / total)}% ({total}판)"
+
+
+def path_hash(positions: list) -> str:
+    """웨이포인트 길만의 지문 (이름표는 빼고, 점을 1cm 로 반올림). 저장소의 pathHash 와 같은 값."""
+    def cm(v) -> int:
+        try:
+            return math.floor(float(v or 0) * 100 + 0.5)
+        except (TypeError, ValueError):
+            return 0
+    text = ";".join(",".join(str(cm(p.get(k))) for k in ("x", "y", "z")) for p in positions)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def server_hashes() -> set:
+    """저장소에 있는 모든 웨이포인트의 길 지문."""
+    return set(_call("GET", "/routes/hashes").get("hashes", []))
 
 
 def _recorder(meta: dict) -> str:
@@ -287,6 +305,31 @@ def upload(name: str, file_id: str, difficulty: str, uploader: str, device: str,
     with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
     return rid
+
+
+def claim_migrated(name: str, base: str = WAYPOINT_DIR) -> int:
+    """설치할 때 예전 오토던전에서 옮겨 온 녹화(migrated, 녹화자 없음)에 지금 캐릭터 이름을 적는다."""
+    n = 0
+    for sub in ("", "backup"):
+        folder = os.path.join(base, sub)
+        if not os.path.isdir(folder):
+            continue
+        for fn in os.listdir(folder):
+            path = os.path.join(folder, fn)
+            if not fn.endswith(".json") or "@" in fn:
+                continue
+            try:
+                with open(path, encoding="utf-8") as f:
+                    data = json.load(f)
+                meta = data.get("metadata")
+                if isinstance(meta, dict) and meta.get("migrated") and not meta.get("recorder"):
+                    meta["recorder"] = name
+                    with open(path, "w", encoding="utf-8") as f:
+                        json.dump(data, f, indent=2, ensure_ascii=False)
+                    n += 1
+            except (OSError, ValueError):
+                continue
+    return n
 
 
 def forget_upload(name: str, base: str = WAYPOINT_DIR) -> None:
