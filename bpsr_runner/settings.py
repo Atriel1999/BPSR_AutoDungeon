@@ -31,8 +31,19 @@ class BotSettings:
     route_level: Optional[str] = None
     # 구매 목록 창에서 ▲▼로 정한 우선순위 (상품 이름 순서). 비어 있으면 기본 순서.
     shop_order: List[str] = field(default_factory=list)
+    # {unlimited item name: how many to buy in total}. Missing = 1.
+    shop_counts: dict = field(default_factory=dict)
+    # {unlimited item name: how many were bought so far}. Once it reaches the count the item is passed over.
+    # Unchecking and checking the item again (or loading a preset) starts over.
+    shop_bought: dict = field(default_factory=dict)
     # 던전 시작 전에 고를 서약 (시즌 4 던전의 기둥 다섯 개): 치명타/행운/속공/숙련/만능. 빈 값 = 고르지 않음.
     oath: str = ""
+
+    # Dungeon queue (reserve tab), run top to bottom. Each entry:
+    # {"dungeon", "difficulty", "level", "route", "count" (0 = no limit), "target" (None or see loot.py), "done", "state"}
+    queue: List[dict] = field(default_factory=list)
+    # Set while a queue entry with a target runs: the runner ends when such equipment drops.
+    loot_target: Optional[dict] = None
 
     # 목표 '완료' 횟수. 실패한 시도는 여기에 안 센다 — 완료 5회를 목표로 하면
     # 중간에 두 번 실패해도 완료 5회를 채울 때까지 계속 돈다.

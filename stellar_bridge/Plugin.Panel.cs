@@ -94,6 +94,7 @@ public sealed partial class Plugin
         public UiTab[] Tabs = Array.Empty<UiTab>();
         public UiWin? Win;                  // waypoint storage window
         public UiWin? Win2;                 // seal shop order window
+        public UiWin? Win3;                 // patch notes window
         public string[] Log = Array.Empty<string>();
     }
 
@@ -177,6 +178,7 @@ public sealed partial class Plugin
         m.Tabs = tabs.ToArray();
         m.Win = ParseWin(root, "window");
         m.Win2 = ParseWin(root, "window2");
+        m.Win3 = ParseWin(root, "window3");
         return m;
     }
 
@@ -336,6 +338,12 @@ public sealed partial class Plugin
             new ConditionalElement(() => Ui() != null, connected, disconnected),
             new SeparatorElement(),
             new TextElement(FooterText, Color: Muted, Width: PanelWidth - 30f, FontSize: 12),
+            new ConditionalElement(
+                () => Ui()?.Win3 != null,
+                new ButtonElement(
+                    Label:   () => "패치 노트",
+                    OnClick: () => { try { _notesControl?.SetVisible(true); } catch { } },
+                    Width:   PanelWidth - 30f)),
             new ConditionalElement(
                 () => _stopLatched,
                 new ButtonElement(

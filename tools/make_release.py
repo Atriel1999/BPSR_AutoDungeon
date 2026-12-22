@@ -52,6 +52,10 @@ def main() -> int:
     if plugin_py != plugin:
         print(f"bpsr_runner.__plugin__ ({plugin_py}) != csproj Version ({plugin}) - fix one of them")
         return 1
+    noted = version(os.path.join(ROOT, "bpsr_runner", "patch_notes.txt"), r"^# (\S+)")
+    if noted != ver:
+        print(f"patch_notes.txt starts with '{noted}', not {ver} - write the notes of this version first")
+        return 1
     if not os.path.exists(os.path.join(ROOT, DLL)):
         print("build the plugin first: dotnet build -c Release in stellar_bridge")
         return 1

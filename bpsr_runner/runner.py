@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Tuple
 
-from . import boss_points, dungeon_ids, oath, party_signal, shop
+from . import boss_points, dungeon_ids, loot, oath, party_signal, shop
 from .game_api import GameSceneAPI
 from .bridge import (BridgeError, deadly_remaining, LuaError, MoveBridge, find_for_pid,
                      wait_until_walking)
@@ -137,6 +137,9 @@ class BotRunner(threading.Thread):
         # 그러면 is_alive() 가 영영 정상값을 못 돌려줘 패널 버튼이 안 풀린다.
         self._stop_event = threading.Event()
         self.stats = Stats(goal=settings.goal)   # 0이면 무제한
+        self.outcome = ""                   # "done" / "stopped" / "failed" once the thread has ended (queue)
+        self.loot_got = ""                  # the wanted equipment that dropped (settings.loot_target)
+        self._loot_seen: Optional[set] = None    # equipment uuids in the bag at the last look
         self.kb = Keyboard()
         # 이 게임 창에 붙은 브리지. run() 에서 창을 찾은 뒤 고른다 (클라이언트가
         # 여러 개면 포트가 다르다).
@@ -700,10 +703,37 @@ class BotRunner(threading.Thread):
             return
         self._status("상점 확인")
         try:
-            shop.spend_seals(b, self._log, self.stopped, picks=self.settings.shop_items,
-                              order=self.settings.shop_order)
+            shop.spend_seals(b, self._log, self.stopped, self.settings)
         except Exception as e:          # 상점 때문에 던전을 못 도는 일은 없게 한다
             self._log(f"[상점] 건너뜁니다: {e}")
+
+    def _look_for_loot(self) -> None:
+        """Queue target: compare the bag with the last look; remember a new item that matches."""
+        target = self.settings.loot_target
+        if not target or self.loot_got:
+            return
+        bag = None
+        for _ in range(5):                  # Lua does not run on a loading screen
+            b = self._bridge
+            try:
+                bag = b.bag_equips() if b is not None else None
+            except (BridgeError, LuaError):
+                bag = None
+            if bag or self.stopped():
+                break
+            time.sleep(1.0)
+        if not bag:
+            self._log("[예약] 가방의 장비를 읽지 못했습니다. 다음 판 뒤에 다시 봅니다.")
+            return
+        if self._loot_seen is not None:
+            for uuid, item in bag.items():
+                if uuid in self._loot_seen:
+                    continue
+                hit = loot.matches(item, target)
+                self._log(f"[예약] 새 장비: {loot.item_text(item)}" + (" - 찾던 장비입니다!" if hit else ""))
+                if hit and not self.loot_got:
+                    self.loot_got = loot.item_text(item)
+        self._loot_seen = set(bag)
 
     def _dessert_state(self) -> Optional[tuple]:
         """슈퍼 에너지 디저트의 (개수, 효과 켜짐). 게임에 물어볼 수 없으면 None."""
@@ -2738,7 +2768,11 @@ class BotRunner(threading.Thread):
                 self._log("[준비] 목표: 무제한 (중지할 때까지)")
 
             def goal_reached() -> bool:
-                return bool(goal) and self.stats.completed >= goal
+                return bool(self.loot_got) or bool(goal) and self.stats.completed >= goal
+
+            if s.loot_target:
+                self._log(f"[예약] 찾는 장비: {loot.text(s.loot_target)}")
+                self._look_for_loot()       # what is in the bag already does not count
 
             while not goal_reached() and not self.stopped():
                 self.stats.attempts += 1
@@ -2787,6 +2821,7 @@ class BotRunner(threading.Thread):
                     self.stats.consecutive_failures += 1
                     self._log(f"[진행] 실패 (연속 {self.stats.consecutive_failures}회) "
                               f"- 완료는 {done} 유지")
+                self._look_for_loot()
                 self._push()
 
                 if self.stopped():
@@ -2804,11 +2839,14 @@ class BotRunner(threading.Thread):
                         break
                     time.sleep(2.0)
 
-            if self.stopped():
-                self._status("중지됨")
-            elif goal_reached():
+            if goal_reached():
+                self.outcome = "done"
                 self._status("완료")
+            elif self.stopped():
+                self.outcome = "stopped"
+                self._status("중지됨")
             else:
+                self.outcome = "failed"
                 self._status("중단됨")
 
         finally:
