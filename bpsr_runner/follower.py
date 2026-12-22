@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
-from . import callbots
+from . import callbots, eatball
 from .game_api import GameSceneAPI
 from .bridge import BridgeError, LuaError, MoveBridge, wait_until_walking
 from .geometry import Vec2, distance
@@ -358,6 +358,17 @@ class Follower:
             self._release()
             self.log(f"  [{wp.number}번] 봇 불러오기 (2단 점프 -> 부유, 키 입력 없음)")
             callbots.call_bots(self.bridge, self.log, should_stop)
+            return
+        if key == "eatball":
+            # 검은 안개 요새 '이매진 조각 회수하기': 바로 앞 지점의 F 로 이벤트를 켠 뒤, 노란 공을 점프로 오르내리며 먹는다.
+            if self.bridge is None:
+                return
+            self._release()
+            pts = self.route.points
+            idx = next((i for i, p in enumerate(pts) if p.number == wp.number), -1)
+            nxt = pts[idx + 1] if 0 <= idx < len(pts) - 1 else None
+            eatball.collect(self.bridge, self.log, should_stop,
+                            exit_to=(nxt.x, nxt.y, nxt.z) if nxt is not None else None)
             return
         if key == "f" and self._prompts_readable():
             # 날아서 도착하면 F 가 1~2초 늦게 뜬다 (황폐한 정원 83번 '파파라 부르기': 도착 2초 뒤). 예전에는
