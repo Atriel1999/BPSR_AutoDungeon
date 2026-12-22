@@ -52,8 +52,12 @@ def newer(a: str, b: str) -> bool:
     return _ver(a) > _ver(b)
 
 
-def check() -> Optional[Tuple[str, str]]:
-    """(새 버전, zip 주소). 새 버전이 없거나 서명 파일이 없으면 None. 연결이 안 되면 예외."""
+INFO_ASSET = "AutoDungeon_update.json"   # {"version", "plugin"} - 받기 전에 게임 재시작이 필요한지 보여주려고
+
+
+def check() -> Optional[Tuple[str, str, str]]:
+    """(새 버전, zip 주소, 함께 오는 플러그인 버전 - 모르면 ""). 새 버전이 없거나 서명 파일이 없으면 None.
+    연결이 안 되면 예외."""
     from . import __version__
     r = requests.get(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=TIMEOUT,
                      headers={"Accept": "application/vnd.github+json"})
@@ -66,7 +70,13 @@ def check() -> Optional[Tuple[str, str]]:
         return None
     names = {a.get("name"): str(a.get("browser_download_url")) for a in data.get("assets", [])}
     if ASSET in names and SIG_ASSET in names:
-        return tag, names[ASSET]
+        plugin = ""
+        if INFO_ASSET in names:
+            try:
+                plugin = str(requests.get(names[INFO_ASSET], timeout=TIMEOUT).json().get("plugin", ""))
+            except Exception:
+                plugin = ""
+        return tag, names[ASSET], plugin
     return None
 
 
@@ -186,7 +196,7 @@ def install_latest() -> int:
     if not found:
         print(f"      v{__version__} 이 최신입니다.")
         return 0
-    version, url = found
+    version, url = found[0], found[1]
     print(f"      새 버전 v{version} 을 받는 중...")
     try:
         # 설치 중에는 게임이 꺼져 있다: 플러그인도 바로 바꾼다

@@ -110,6 +110,8 @@ class PanelApp:
         # --- 프로그램 업데이트 (agent 가 확인하고 적용한다) ---
         self.update_version = ""             # 받을 수 있는 새 버전. 없으면 ""
         self.update_note = ""
+        self.update_plugin = ""                  # 새 버전과 함께 오는 플러그인 버전 (모르면 "")
+        self.plugin_version = ""                 # 지금 게임에 올라온 플러그인 버전 (모르면 "")
         self.want_update = False
         if not settings.device_id:
             settings.device_id = uuid.uuid4().hex
@@ -562,13 +564,29 @@ class PanelApp:
         rows.append({"id": "win_open", "kind": "button", "text": "웨이포인트 저장소 열기"})
         return rows
 
+    def plugin_restart(self, plugin: str) -> bool:
+        """이 플러그인 버전이 지금 게임에 올라온 것보다 높은가 (= 게임을 다시 켜야 적용된다)."""
+        from .updater import newer
+        return bool(plugin and self.plugin_version and self.plugin_version != "0"
+                    and newer(plugin, self.plugin_version))
+
     def _version_row(self) -> dict:
-        """모든 탭 맨 위: 지금 버전, 새 버전이 있으면 [업데이트] 버튼 (종합툴처럼)."""
-        from . import __version__
-        text = self.update_note or (f"오토던전 v{__version__} · 새 버전 v{self.update_version} 이 있습니다"
-                                    if self.update_version else f"오토던전 v{__version__} · 최신")
-        buttons = ([{"id": "update", "text": f"v{self.update_version} 로 업데이트", "filled": True}]
-                   if self.update_version else [])
+        """모든 탭 맨 위: 지금 버전, 새 버전이 있으면 [업데이트] 버튼 (종합툴처럼).
+        프로그램(파이썬)만 바뀐 업데이트는 바로 적용되고, 플러그인(DLL)까지 바뀐 것은 게임을 다시 켜야 한다."""
+        from . import __plugin__, __version__
+        if self.update_note:
+            text = self.update_note
+        elif self.plugin_restart(__plugin__):
+            text = (f"오토던전 v{__version__} · 게임을 다시 켜야 새 플러그인({__plugin__})이 적용됩니다 "
+                    f"(지금 {self.plugin_version})")
+        elif self.update_version:
+            text = f"오토던전 v{__version__} · 새 버전 v{self.update_version}" + (
+                " (게임 안 플러그인도 바뀌어 받은 뒤 게임 재시작 필요)" if self.plugin_restart(self.update_plugin)
+                else " (바로 적용)")
+        else:
+            text = f"오토던전 v{__version__} · 최신"
+        # the row's buttons are narrow: keep the label short, the text says the rest
+        buttons = [{"id": "update", "text": "업데이트", "filled": True}] if self.update_version else []
         return {"kind": "entry", "text": text[:90], "buttons": buttons}
 
     def _with_version(self, tabs: list) -> list:

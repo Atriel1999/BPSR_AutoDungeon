@@ -267,8 +267,9 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
         try:
             found = updater.check()
             if found:
-                app.update_version, update["url"] = found
-                say(f"[업데이트] 새 버전 v{found[0]} 이 있습니다. 패널 맨 위의 [업데이트] 버튼으로 받을 수 있습니다.")
+                app.update_version, update["url"], app.update_plugin = found
+                say(f"[업데이트] 새 버전 v{found[0]} 이 있습니다. 패널 맨 위의 [업데이트] 버튼으로 받을 수 있습니다."
+                    + (" (게임 안 플러그인도 바뀌어 게임을 다시 켜야 합니다)" if app.plugin_restart(found[2]) else ""))
         except Exception as e:
             say(f"[업데이트] 확인하지 못했습니다: {type(e).__name__}")
         finally:
@@ -278,7 +279,7 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
         try:
             note = updater.apply(update["url"], plugin_version)
             say("[업데이트] " + note)
-            app.update_note = note + " - 봇 프로그램을 다시 켭니다..."
+            app.update_note = note + " - 오토던전 프로그램을 다시 켭니다..."
             update["done"] = True
         except Exception as e:
             app.update_note = f"업데이트하지 못했습니다: {e}"
@@ -325,6 +326,7 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
             last_sent = None
             try:
                 plugin_version = str(bridge.ping().get("version", "0"))
+                app.plugin_version = plugin_version
             except BridgeError:
                 pass
             season_known = False

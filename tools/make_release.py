@@ -48,6 +48,10 @@ def main() -> int:
     python_dir = sys.argv[2] if len(sys.argv) > 2 else ""
     ver = version(os.path.join(ROOT, "bpsr_runner", "__init__.py"), r'__version__ = "([^"]+)"')
     plugin = version(os.path.join(ROOT, "stellar_bridge", "Stellar.BotBridge.csproj"), r"<Version>([^<]+)</Version>")
+    plugin_py = version(os.path.join(ROOT, "bpsr_runner", "__init__.py"), r'__plugin__ = "([^"]+)"')
+    if plugin_py != plugin:
+        print(f"bpsr_runner.__plugin__ ({plugin_py}) != csproj Version ({plugin}) - fix one of them")
+        return 1
     if not os.path.exists(os.path.join(ROOT, DLL)):
         print("build the plugin first: dotnet build -c Release in stellar_bridge")
         return 1
@@ -67,6 +71,9 @@ def main() -> int:
         for full, rel in files:
             z.write(full, rel)
     print(f"{upd}  ({os.path.getsize(upd) // 1024} KB, v{ver}, plugin {plugin})")
+    # small hint for the update button (is a game restart needed?) - the real check is the signed zip
+    with open(os.path.join(dist, "AutoDungeon_update.json"), "w", encoding="utf-8") as f:
+        f.write(manifest)
     signer = os.path.join(ROOT, "tools", "sign", "bin", "Release", "net8.0", "sign.dll")
     dotnet = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "dotnet", "dotnet.exe")
     r = subprocess.run([dotnet if os.path.exists(dotnet) else "dotnet", signer, upd, ver, key,
