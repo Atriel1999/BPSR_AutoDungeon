@@ -48,7 +48,7 @@ public sealed partial class Plugin : IStellarPlugin
 
     internal const int FirstPort = 8990;     // StarResonanceAPI uses 8989
     internal const int PortCount = 10;
-    private const string Version = "0.8.1";
+    private const string Version = "0.8.2";
 
     private readonly IPluginServices _services;
     private readonly PlayerMoveDriver _driver;

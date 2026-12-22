@@ -46,6 +46,7 @@ DIFFICULTY_LABEL = {"Normal": "노멀", "Hard": "하드", "Master": "마스터"}
 MASTER_LEVELS = routes.ROUTE_MASTER_LEVELS               # only 1 and 6 are farmed (user), in every season
 # 서약 고르기 칸의 선택지. 빈 값 = 고르지 않음.
 OATH_CHOICES = ("",) + oath.OATHS
+NOTES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "patch_notes.txt")
 MAX_QUEUE = 7                                            # rows left on the tab (the plugin draws 16)
 
 
@@ -107,6 +108,7 @@ class PanelApp:
         self.update_plugin = ""                  # 새 버전과 함께 오는 플러그인 버전 (모르면 "")
         self.plugin_version = ""                 # 지금 게임에 올라온 플러그인 버전 (모르면 "")
         self.want_update = False
+        self.notes_rows: Optional[List[dict]] = None     # patch notes, read once
         # --- dungeon queue (reserve tab) ---
         self.loot_table = {}                     # {(dungeon id, master level, class): [(part, best, main, sub)]}
         self.q_target_on = False
@@ -582,6 +584,18 @@ class PanelApp:
         # the row's buttons are narrow: keep the label short, the text says the rest
         buttons = [{"id": "update", "text": "업데이트", "filled": True}] if self.update_version else []
         return {"kind": "entry", "text": text[:90], "buttons": buttons}
+
+    def _notes_window(self) -> dict:
+        """Patch notes window, opened by the button at the very bottom of the panel (plugin 0.8.2+)."""
+        if self.notes_rows is None:
+            try:
+                with open(NOTES_PATH, encoding="utf-8") as f:
+                    lines = [x.strip() for x in f if x.strip()]
+            except OSError:
+                lines = ["패치 노트를 읽지 못했습니다."]
+            self.notes_rows = [{"kind": "text", "text": "■ " + x[2:].replace(" | ", " · ") if x.startswith("# ")
+                                else x.replace("- ", "· ", 1) if x.startswith("- ") else x} for x in lines][:80]
+        return {"title": "패치 노트", "lines": [], "rows": self.notes_rows}
 
     def _with_version(self, tabs: list) -> list:
         for t in tabs:
@@ -1110,6 +1124,7 @@ class PanelApp:
                 "log": [],
                 "window": self._dl_window(),
                 "window2": self._shop_popup(),
+                "window3": self._notes_window(),
             }
 
         return {
@@ -1126,6 +1141,7 @@ class PanelApp:
             "log": [],
             "window": self._dl_window(),
             "window2": self._shop_popup(),
+            "window3": self._notes_window(),
         }
 
     def _member_rows(self) -> List[dict]:

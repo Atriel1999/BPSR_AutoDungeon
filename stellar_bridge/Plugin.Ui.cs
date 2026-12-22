@@ -33,6 +33,7 @@ public sealed partial class Plugin
     private IWindowControl? _window;
     private IWindowControl? _winControl;     // waypoint storage window (Plugin.Panel.cs BuildWin)
     private IWindowControl? _shopControl;    // seal shop order window
+    private IWindowControl? _notesControl;   // patch notes window
     private IDisposable? _launcherEntry;
 
     // main thread only
@@ -224,6 +225,19 @@ public sealed partial class Plugin
                 Root: BuildWin(() => Ui()?.Win2),
                 OnClose: () => _shopControl?.SetVisible(false)));
 
+            _notesControl = _services.Windows.Register(new WindowRegistration(
+                Spec: new WindowSpec(
+                    Id:          "autodungeon.notes",
+                    Title:       "패치 노트",
+                    DefaultRect: new WindowRect(_services.Framework.ScreenWidth - (PanelWidth + WinWidth + 40f), 200f, WinWidth, 0f),
+                    Category:    WindowCategory.Tools,
+                    Style:       WindowPanelStyle.GlassMenu)
+                { Draggable = true, Closable = true, StartVisible = false,
+                  ShouldRender = () => _services.ClientState.Phase == GamePhase.World
+                                       && (_services.ClientState.UiState & GameUIState.Loading) == 0 },
+                Root: BuildWin(() => Ui()?.Win3),
+                OnClose: () => _notesControl?.SetVisible(false)));
+
             RegisterLauncher();
         }
         catch (Exception ex)
@@ -251,6 +265,7 @@ public sealed partial class Plugin
         try { _window?.Remove(); } catch { }
         try { _winControl?.Remove(); } catch { }
         try { _shopControl?.Remove(); } catch { }
+        try { _notesControl?.Remove(); } catch { }
     }
 
     private void RequestStop()
