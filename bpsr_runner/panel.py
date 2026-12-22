@@ -35,7 +35,7 @@ from .api import Position
 from .dungeons import DUNGEONS
 from .recorder import MAX_SPACING, MIN_SPACING, Recorder
 from .settings import BotSettings
-from . import shop
+from . import dungeon_ids, loot, shop
 from .shop import SEAL_CAP
 
 # 하드는 빼고 보여준다. 돌 이유가 없고 시즌 4부터는 난이도 자체가 없어진다.
@@ -46,6 +46,7 @@ DIFFICULTY_LABEL = {"Normal": "노멀", "Hard": "하드", "Master": "마스터"}
 MASTER_LEVELS = routes.ROUTE_MASTER_LEVELS               # only 1 and 6 are farmed (user), in every season
 # 서약 고르기 칸의 선택지. 빈 값 = 고르지 않음.
 OATH_CHOICES = ("",) + oath.OATHS
+MAX_QUEUE = 7                                            # rows left on the tab (the plugin draws 16)
 
 
 def _season_no(season) -> int:
@@ -106,6 +107,14 @@ class PanelApp:
         self.update_plugin = ""                  # 새 버전과 함께 오는 플러그인 버전 (모르면 "")
         self.plugin_version = ""                 # 지금 게임에 올라온 플러그인 버전 (모르면 "")
         self.want_update = False
+        # --- dungeon queue (reserve tab) ---
+        self.loot_table = {}                     # {(dungeon id, master level, class): [(part, best, main, sub)]}
+        self.q_target_on = False
+        self.q_target = {"part": 0, "main": 0, "sub": 0, "best": True}
+        self.q_index = -1                        # entry running now, -1 = the queue is not running
+        self.q_base = 0                          # clears the entry already had when this run of it started
+        self.q_stop = False                      # stop was pressed: do not go on to the next entry
+        self.q_restore: Optional[dict] = None    # run-tab choices to put back when the queue ends
         if not settings.device_id:
             settings.device_id = uuid.uuid4().hex
             settings.save()
@@ -185,6 +194,9 @@ class PanelApp:
     # --- 상태 ---------------------------------------------------------------
 
     def running(self) -> bool:
+        return self.q_index >= 0 or self._runner_alive()
+
+    def _runner_alive(self) -> bool:
         return self.runner is not None and self.runner.is_alive()
 
     def has_route(self, file_id: str, difficulty: str) -> bool:
@@ -310,6 +322,10 @@ class PanelApp:
         # ----- 웨이포인트 받기 창 -----
         if event_id.startswith("dl_") or event_id == "win_open":
             self._handle_dl(event_id, index)
+            return
+
+        if event_id.startswith("q_"):
+            self._handle_queue(event_id, value)
             return
 
         # ----- 공유 -----
@@ -788,15 +804,245 @@ class PanelApp:
             self.tell(f"이 던전({routes.variant_label(self.run_variant())})의 웨이포인트가 없습니다. "
                       "웨이포인트 저장소에서 받거나 '녹화' 탭에서 녹화하세요.")
             return
-        self.stats = None
+        s.loot_target = None
         self.notice = ""
         self.say("봇을 시작합니다. 중지는 패널의 버튼 또는 F8.")
-        self.runner = self.make_runner(s, self._on_log, self._on_status, self._on_stats,
+        self._launch()
+
+    def _launch(self) -> None:
+        self.stats = None
+        self.runner = self.make_runner(self.settings, self._on_log, self._on_status, self._on_stats,
                                        self._on_finished)
         self.runner.start()
 
-    def stop(self) -> None:
+    # --- dungeon queue ------------------------------------------------------
+
+    def _loot_key(self) -> Optional[tuple]:
+        s = self.settings
+        did = dungeon_ids.get(s.dungeon, s.difficulty)
+        cls = (self.my_class or {}).get("cls_id")
+        if not did or not cls:
+            return None
+        return did, int(s.master_level or 1) if s.difficulty == "Master" else 0, cls
+
+    def loot_need(self) -> Optional[tuple]:
+        """The loot table the reserve tab is missing (the agent reads it from the game)."""
+        if not self.q_target_on or self.running() or self.is_member():
+            return None
+        key = self._loot_key()
+        return key if key is not None and key not in self.loot_table else None
+
+    def _loot_rows(self) -> Optional[List[tuple]]:
+        return self.loot_table.get(self._loot_key())
+
+    def _fix_target(self) -> None:
+        """Drop choices this dungeon cannot give."""
+        rows = self._loot_rows()
+        for f in ("part", "main", "sub"):
+            if rows and self.q_target[f] not in loot.choices(rows, self.q_target, f):
+                self.q_target[f] = 0
+
+    def _handle_queue(self, event_id: str, value: str) -> None:
+        s, q = self.settings, self.settings.queue
+        if event_id == "q_toggle" and self.running():
+            self.stop()
+            return
         if self.running():
+            self.tell("도는 중에는 예약을 바꿀 수 없습니다. 먼저 중지하세요.")
+            return
+        self.notice = ""
+        if event_id == "q_when":
+            self.q_target_on = value == "1"
+        elif event_id == "q_best":
+            self.q_target["best"] = value == "1"
+        elif event_id in ("q_part", "q_main", "q_sub"):
+            f = event_id[2:]
+            opts = loot.choices(self._loot_rows() or [], self.q_target, f)
+            if value.isdecimal() and int(value) < len(opts):
+                self.q_target[f] = opts[int(value)]
+        elif event_id == "q_add":
+            self._queue_add()
+        elif event_id == "q_toggle":
+            self._queue_start()
+        elif event_id == "q_reset":
+            for e in q:
+                e["done"], e["state"] = 0, ""
+        elif event_id == "q_clear":
+            q.clear()
+        elif event_id.startswith(("q_up:", "q_dn:", "q_del:")):
+            i = int(event_id.split(":", 1)[1])
+            j = i - 1 if event_id.startswith("q_up:") else i + 1
+            if not 0 <= i < len(q):
+                return
+            if event_id.startswith("q_del:"):
+                q.pop(i)
+            elif 0 <= j < len(q):
+                q[i], q[j] = q[j], q[i]
+        self._fix_target()
+        s.save()
+
+    def _queue_add(self) -> None:
+        s = self.settings
+        self._fix_selection()
+        route = routes.chosen(s, s.dungeon, self.run_variant(), self.waypoint_dir)
+        target = None
+        if len(s.queue) >= MAX_QUEUE:
+            return self.tell(f"예약은 {MAX_QUEUE}개까지 넣을 수 있습니다.")
+        if route is None:
+            return self.tell("실행 탭에서 고른 던전에 웨이포인트가 없습니다.")
+        if self.q_target_on:
+            if not self._loot_rows():
+                return self.tell("이 던전에서 나오는 장비를 아직 읽지 못했습니다. 잠시 뒤 다시 누르세요.")
+            self._fix_target()
+            if not (self.q_target["part"] or self.q_target["main"] or self.q_target["sub"]):
+                return self.tell("찾을 장비의 부위나 옵션을 하나 이상 고르세요.")
+            target = dict(self.q_target, cls=(self.my_class or {}).get("cls_id"))
+        elif not s.repeat_limited:
+            return self.tell("횟수가 무제한이면 다음 던전으로 넘어가지 않습니다. 횟수를 정하세요.")
+        s.queue.append({"dungeon": s.dungeon, "difficulty": s.difficulty, "level": s.master_level,
+                        "route": route.name, "count": s.goal, "target": target, "done": 0, "state": ""})
+
+    def _queue_start(self) -> None:
+        s = self.settings
+        if self.recorder.active:
+            return self.tell("녹화 중입니다. 저장하거나 취소한 뒤 시작하세요.")
+        if not s.queue:
+            return self.tell("예약이 비어 있습니다.")
+        cls = (self.my_class or {}).get("cls_id")
+        for i, e in enumerate(s.queue):
+            t = e.get("target")
+            if t and not e.get("state") and t.get("cls") != cls:
+                return self.tell(f"{i + 1}번 예약은 다른 직업으로 고른 장비입니다. 직업을 바꾸거나 다시 넣으세요.")
+        if all(e.get("state") for e in s.queue):         # everything finished: start over
+            for e in s.queue:
+                e["done"], e["state"] = 0, ""
+        self.q_stop = False
+        self.q_restore = {k: getattr(s, k) for k in ("dungeon", "difficulty", "master_level", "repeat_limited",
+                                                     "repeat_count", "routes")}
+        self._queue_next()
+
+    def _queue_next(self) -> None:
+        """Start the first unfinished entry, or end the queue."""
+        s = self.settings
+        for i, e in enumerate(s.queue):
+            if e.get("state"):
+                continue
+            if e["count"] and e["done"] >= e["count"]:
+                e["state"] = "완료"
+                continue
+            v = routes.variant(e["difficulty"], e["level"])
+            if not routes.run_routes(e["dungeon"], v, self.waypoint_dir) \
+                    or self._index(self.dungeons(), e["dungeon"]) < 0:
+                e["state"] = "건너뜀 (웨이포인트 없음)"
+                continue
+            s.dungeon, s.difficulty, s.master_level = e["dungeon"], e["difficulty"], e["level"]
+            routes.choose(s, e["dungeon"], v, e["route"])
+            s.repeat_limited = bool(e["count"])
+            s.repeat_count = max(1, e["count"] - e["done"])
+            s.loot_target = e.get("target")
+            self._fix_selection()
+            self.q_index, self.q_base = i, e["done"]
+            self.say(f"[예약] {i + 1}/{len(s.queue)} 시작: {self._queue_text(e)}")
+            self._launch()
+            return
+        self._queue_end("예약을 모두 돌았습니다.")
+
+    def _queue_end(self, note: str) -> None:
+        s = self.settings
+        self.q_index = -1
+        s.loot_target = None
+        for k, v in (self.q_restore or {}).items():
+            setattr(s, k, v)
+        self.q_restore = None
+        self._fix_selection()
+        s.save()
+        self.tell(note)
+
+    def _queue_tick(self) -> None:
+        if self.q_index < 0:
+            return
+        e, r = self.settings.queue[self.q_index], self.runner
+        alive = self._runner_alive()
+        done = self.q_base + (r.stats.completed if r is not None else 0)
+        if done != e["done"]:
+            e["done"] = done
+            self.settings.save()
+        if alive:
+            return
+        outcome = getattr(r, "outcome", "")
+        if outcome != "done":
+            self._queue_end("예약을 중지했습니다. 다시 시작하면 이어서 돕니다." if outcome == "stopped"
+                            else f"{self.q_index + 1}번 예약이 실패로 멈췄습니다. 다시 시작하면 이어서 돕니다.")
+            return
+        got = getattr(r, "loot_got", "")
+        e["state"] = "획득: " + got if got else ("못 얻음" if e.get("target") else "완료")
+        self.settings.save()
+        if self.q_stop:
+            self._queue_end("예약을 중지했습니다. 다시 시작하면 이어서 돕니다.")
+        else:
+            self._queue_next()
+
+    def _queue_text(self, e: dict) -> str:
+        d = DUNGEONS.get(e["dungeon"])
+        name = (d.name_kr if d else e["dungeon"]) + " " + routes.variant_label(routes.variant(e["difficulty"], e["level"]))
+        count = f"{e['count']}판" if e["count"] else "나올 때까지"
+        if e.get("target"):
+            return f"{name} · {loot.text(e['target'])} · " + (f"최대 {count}" if e["count"] else count)
+        return f"{name} · {count}"
+
+    def _queue_rows(self) -> List[dict]:
+        s, q, busy = self.settings, self.settings.queue, self.running()
+        rows: List[dict] = []
+        if not busy:
+            d = DUNGEONS.get(s.dungeon)
+            r = routes.chosen(s, s.dungeon, self.run_variant(), self.waypoint_dir)
+            rows.append({"kind": "text", "text": f"넣을 던전: {d.name_kr if d else s.dungeon} "
+                         f"{routes.variant_label(self.run_variant())} · {r.label if r else '웨이포인트 없음'} (실행 탭에서 바꿈)"})
+            rows.append({"id": "goal", "label": "최대 횟수" if self.q_target_on else "횟수", "kind": "stepper",
+                         "editable": True, "suffix": "회" if s.repeat_limited else "",
+                         "text": str(s.repeat_count) if s.repeat_limited else "무제한"})
+            rows.append({"id": "q_when", "label": "끝내기", "kind": "dropdown",
+                         "options": ["횟수를 채우면", "원하는 장비가 나오면"], "index": int(self.q_target_on)})
+            table = self._loot_rows()
+            if self.q_target_on and not table:
+                rows.append({"kind": "text", "text": "이 던전에서 나오는 장비를 읽지 못했습니다 (한 번 다녀오면 읽힙니다)"
+                             if table is not None or not dungeon_ids.get(s.dungeon, s.difficulty)
+                             else "이 던전에서 나오는 장비를 게임에서 읽는 중입니다..."})
+            elif self.q_target_on:
+                self._fix_target()
+                for f, label, names in (("part", "부위", loot.PARTS), ("main", "높은 옵션", loot.OPTIONS),
+                                        ("sub", "낮은 옵션", loot.OPTIONS)):
+                    opts = loot.choices(table, self.q_target, f)
+                    rows.append({"id": "q_" + f, "label": label, "kind": "dropdown",
+                                 "options": [names.get(o, str(o)) if o else loot.ANY for o in opts],
+                                 "index": opts.index(self.q_target[f])})
+                rows.append({"id": "q_best", "kind": "toggle", "text": "[극] 장비만", "on": self.q_target["best"]})
+            buttons = [{"id": "q_add", "text": "예약에 추가"},
+                       {"id": "q_toggle", "text": "예약 시작", "filled": True,
+                        "enabled": bool(q) and not self.recorder.active}]
+            if any(e["done"] or e["state"] for e in q):
+                buttons.append({"id": "q_reset", "text": "처음부터"})
+            elif q:
+                buttons.append({"id": "q_clear", "text": "모두 지우기"})
+            rows.append({"kind": "buttons", "buttons": buttons})
+        else:
+            rows.append({"id": "q_toggle", "kind": "button", "text": "중지", "filled": True, "stop": True})
+        if not q:
+            rows.append({"kind": "text", "text": "예약이 비어 있습니다. 위에서부터 차례로 돕니다."})
+        for i, e in enumerate(q):
+            now = "도는 중" if i == self.q_index else e["state"]
+            text = f"{i + 1}. {self._queue_text(e)}"
+            if e["done"] or now:
+                text += f" · {e['done']}판 함" + (f" · {now}" if now else "")
+            rows.append({"kind": "entry", "text": text, "buttons": [] if busy else [
+                {"id": f"q_up:{i}", "text": "▲", "enabled": i > 0},
+                {"id": f"q_dn:{i}", "text": "▼", "enabled": i < len(q) - 1},
+                {"id": f"q_del:{i}", "text": "삭제"}]})
+        return rows
+
+    def stop(self) -> None:
+        self.q_stop = True
+        if self._runner_alive():
             self.runner.stop()
             self.tell("중지 요청을 보냈습니다. 진행 중인 동작이 끝나면 멈춥니다.")
         if self.member_running():
@@ -808,7 +1054,7 @@ class PanelApp:
 
     def shutdown(self) -> None:
         """봇 프로그램이 끝날 때: 돌던 것을 멈추기만 한다 (스위치 설정은 그대로 둔다)."""
-        if self.running():
+        if self._runner_alive():
             self.runner.stop()
         if self.member_running():
             self.member.stop()
@@ -816,6 +1062,7 @@ class PanelApp:
     def tick(self, pos: Optional[Position]) -> None:
         """주기적으로 부른다. 녹화 중이면 걸어간 만큼 점을 찍는다."""
         self.pos = pos
+        self._queue_tick()
         # 받기 창 목록은 알아서 불러 둔다 (창을 열 때마다 다시). 실패하면 창의 [새로고침]으로.
         if self.dl_all is None and not self.dl_tried and not (self.dl_job is not None and self.dl_job.busy):
             self.dl_tried = True
@@ -875,6 +1122,7 @@ class PanelApp:
             "lines": lines,
             "tabs": self._with_version([
                 {"name": "실행", "rows": self._run_rows(busy)},
+                {"name": "예약", "rows": self._queue_rows()},
                 {"name": "녹화", "rows": self._record_rows(busy)},
                 {"name": "내 웨이포인트", "rows": self._share_rows()},
             ]),

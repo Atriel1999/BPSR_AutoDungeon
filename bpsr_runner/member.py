@@ -300,6 +300,7 @@ class MemberLoop(threading.Thread):
             self.settings, dungeon=file_id, season=dungeon.season if dungeon else self.settings.season,
             difficulty=difficulty, master_level=None, route_level=level, repeat_limited=True, repeat_count=1,
             auto_enter=True, party_role="member", cheerup_treat=False,
+            loot_target=None, queue=[],
             seal_shop=False)                        # 상점은 마을로 나온 뒤 이 루프가 들른다
         one.save = lambda *a, **k: None         # 임시 설정이 settings.json 을 덮어쓰지 않게
 
