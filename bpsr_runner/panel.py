@@ -204,9 +204,37 @@ class PanelApp:
         d = DUNGEONS.get(file_id)
         return master_levels_of(d.season if d else self.season)
 
+    def _variants(self, file_id: str) -> List[str]:
+        """파일·저장소 단위: 마스터는 단계마다 (Hard, Master(=1), Master2 … ). routes.variant 참고."""
+        out = []
+        for d in self._diffs(file_id):
+            if d == "Master":
+                out += [routes.variant("Master", lv) for lv in self._levels(file_id)]
+            else:
+                out.append(d)
+        return out
+
+    def _has_diff(self, file_id: str, difficulty: str) -> bool:
+        """이 난이도의 웨이포인트가 하나라도 있는가 (마스터는 어느 단계든)."""
+        if difficulty != "Master":
+            return self.has_route(file_id, difficulty)
+        return any(self.has_route(file_id, routes.variant("Master", lv)) for lv in self._levels(file_id))
+
+    def _level_note(self, file_id: str, lv: str) -> str:
+        """단계 목록 옆 글자: 그 단계 파일이 있는지 (없으면 마스터 1 파일로 시험할 수 있는지)."""
+        if self.has_route(file_id, routes.variant("Master", lv)):
+            return ""
+        if lv != "1" and self.has_route(file_id, "Master"):
+            return " · 마스터 1 파일로"
+        return " · 웨이포인트 없음"
+
+    def run_variant(self) -> str:
+        s = self.settings
+        return routes.variant(s.difficulty, s.master_level)
+
     def difficulties(self) -> List[str]:
         """지금 고른 던전에서 웨이포인트가 있는 난이도."""
-        return [d for d in self._diffs(self.settings.dungeon) if self.has_route(self.settings.dungeon, d)]
+        return [d for d in self._diffs(self.settings.dungeon) if self._has_diff(self.settings.dungeon, d)]
 
     @staticmethod
     def _index(items: List, file_id: str) -> int:
@@ -226,8 +254,8 @@ class PanelApp:
             self.rec_dungeon = s.dungeon
         if self._index(pool, self.sh_dungeon) < 0:
             self.sh_dungeon = s.dungeon
-        if self.sh_difficulty not in self._diffs(self.sh_dungeon):
-            self.sh_difficulty = self._diffs(self.sh_dungeon)[0]
+        if self.sh_difficulty not in self._variants(self.sh_dungeon):
+            self.sh_difficulty = self._variants(self.sh_dungeon)[0]
         have = self.difficulties()
         diffs = self._diffs(s.dungeon)
         if have and s.difficulty not in have:
@@ -237,10 +265,11 @@ class PanelApp:
         if s.difficulty == "Master":
             levels = self._levels(s.dungeon)
             if s.master_level not in levels:
-                s.master_level = levels[0]
+                have_lv = [lv for lv in levels if self.has_route(s.dungeon, routes.variant("Master", lv))]
+                s.master_level = (have_lv or levels)[0]
         else:
             s.master_level = None
-        rec_diffs = self._diffs(self.rec_dungeon)
+        rec_diffs = self._variants(self.rec_dungeon)
         if self.rec_difficulty not in rec_diffs:
             self.rec_difficulty = rec_diffs[0]
 
@@ -330,10 +359,10 @@ class PanelApp:
                 if i is not None:
                     s.master_level = levels[i]
             elif event_id == "route":
-                items = routes.local_routes(s.dungeon, s.difficulty, self.waypoint_dir)
+                items = routes.run_routes(s.dungeon, self.run_variant(), self.waypoint_dir)
                 i = index(len(items))
                 if i is not None:
-                    routes.choose(s, s.dungeon, s.difficulty, items[i].name)
+                    routes.choose(s, s.dungeon, self.run_variant(), items[i].name)
             elif event_id == "goal" and value.startswith("="):
                 # 칸에 직접 적은 값. 0이나 빈 칸, '무제한'은 무제한이다.
                 typed = value[1:].strip().replace("회", "").strip()
@@ -377,7 +406,7 @@ class PanelApp:
             if i is not None and not rec.active:
                 self.rec_dungeon = pool[i].file_id
         elif event_id == "rec_difficulty":
-            rec_diffs = self._diffs(self.rec_dungeon)
+            rec_diffs = self._variants(self.rec_dungeon)
             i = index(len(rec_diffs))
             if i is not None and not rec.active:
                 self.rec_difficulty = rec_diffs[i]
@@ -445,7 +474,7 @@ class PanelApp:
                 self._fix_selection()
             return
         if event_id == "sh_difficulty":
-            diffs = self._diffs(self.sh_dungeon)
+            diffs = self._variants(self.sh_dungeon)
             i = index(len(diffs))
             if i is not None:
                 self.sh_difficulty = diffs[i]
@@ -497,13 +526,14 @@ class PanelApp:
 
     def _share_rows(self) -> List[dict]:
         pool = self.dungeons()
-        diffs = self._diffs(self.sh_dungeon)
+        diffs = self._variants(self.sh_dungeon)
         busy = self.sh_job is not None and self.sh_job.busy
         rows = [
             {"id": "sh_dungeon", "label": "던전", "kind": "dropdown", "enabled": True,
              "options": [d.name_kr for d in pool], "index": self._index(pool, self.sh_dungeon)},
             {"id": "sh_difficulty", "label": "난이도", "kind": "dropdown", "enabled": True,
-             "options": [DIFFICULTY_LABEL[d] for d in diffs],
+             "options": [routes.variant_label(d) + (" (있음)" if self.has_route(self.sh_dungeon, d) else "")
+                         for d in diffs],
              "index": diffs.index(self.sh_difficulty) if self.sh_difficulty in diffs else 0},
         ]
         items = self._sh_items()
@@ -553,7 +583,7 @@ class PanelApp:
             count[it.get("key", "")] = count.get(it.get("key", ""), 0) + 1
         out = []
         for d in self.dungeons():
-            for diff in self._diffs(d.file_id):
+            for diff in self._variants(d.file_id):
                 k = routes.key_of(d.file_id, diff)
                 if count.get(k):
                     out.append((k, d.file_id, diff, count[k]))
@@ -572,7 +602,7 @@ class PanelApp:
             self.dl_all = items
             keys = [k[0] for k in self._dl_keys()]
             if self.dl_key not in keys:
-                want = routes.key_of(self.settings.dungeon, self.settings.difficulty)
+                want = routes.key_of(self.settings.dungeon, self.run_variant())
                 self.dl_key = want if want in keys else (keys[0] if keys else "")
             self.dl_note = after or f"저장소에 웨이포인트 {len(items)}개가 있습니다."
         self.dl_job = routes.Job(lambda: routes.server_all(self.settings.device_id), listed)
@@ -674,7 +704,7 @@ class PanelApp:
         """이 PC에 이미 받은(또는 내가 올린) 웨이포인트의 서버 번호."""
         out = set()
         for d in self.dungeons():
-            for diff in self._diffs(d.file_id):
+            for diff in self._variants(d.file_id):
                 out |= {r.shared_id for r in routes.local_routes(d.file_id, diff, self.waypoint_dir) if r.shared_id}
         return out
 
@@ -697,7 +727,7 @@ class PanelApp:
         if keys:
             rows.append({"id": "dl_map", "label": "맵", "kind": "dropdown", "enabled": True, "index": idx,
                          "options": [f"{DUNGEONS[f].name_kr if f in DUNGEONS else f} · "
-                                     f"{DIFFICULTY_LABEL.get(d, d)} ({n}개)" for _, f, d, n in keys]})
+                                     f"{routes.variant_label(d)} ({n}개)" for _, f, d, n in keys]})
         rows.append({"kind": "buttons", "buttons": [
             {"id": "dl_best_all", "text": "모든 맵 추천 받기", "filled": True, "enabled": not busy and bool(keys)},
             {"id": "dl_refresh", "text": "새로고침", "enabled": not busy}]})
@@ -756,8 +786,9 @@ class PanelApp:
             return
         s = self.settings
         self._fix_selection()
-        if not self.has_route(s.dungeon, s.difficulty):
-            self.tell("이 던전의 웨이포인트가 없습니다. 웨이포인트 저장소에서 받거나 '녹화' 탭에서 녹화하세요.")
+        if not routes.run_routes(s.dungeon, self.run_variant(), self.waypoint_dir):
+            self.tell(f"이 던전({routes.variant_label(self.run_variant())})의 웨이포인트가 없습니다. "
+                      "웨이포인트 저장소에서 받거나 '녹화' 탭에서 녹화하세요.")
             return
         self.stats = None
         self.notice = ""
@@ -895,13 +926,14 @@ class PanelApp:
             # 1인/2인으로 못 들어가는 단계는 3~5인 파티여야 들어간다. 고를 때 보이게 적어 둔다.
             rows.append({"id": "master", "label": "단계", "kind": "dropdown", "enabled": idle,
                          "options": [f"{lv}단계" + ("" if lv in SOLO_MASTER_LEVELS else " (3~5인)")
+                                     + self._level_note(s.dungeon, lv)
                                      for lv in levels],
                          "index": levels.index(s.master_level)
                          if s.master_level in levels else -1})
         if have:
             # 한 던전·난이도에 경로가 여러 개면 여기서 고른다 (내 녹화, 받은 경로, 이전 녹화)
-            items = routes.local_routes(s.dungeon, s.difficulty, self.waypoint_dir)
-            cur = routes.chosen(s, s.dungeon, s.difficulty, self.waypoint_dir)
+            items = routes.run_routes(s.dungeon, self.run_variant(), self.waypoint_dir)
+            cur = routes.chosen(s, s.dungeon, self.run_variant(), self.waypoint_dir)
             rows.append({"id": "route", "label": "웨이포인트", "kind": "dropdown", "enabled": idle,
                          "options": [r.label for r in items],
                          "index": items.index(cur) if cur in items else 0})
@@ -1139,7 +1171,7 @@ class PanelApp:
             jumps = sum(1 for p in rec.points if p.get("action") == "jump")
             where = f" · 마지막 점에서 {gap:.1f}" if gap is not None else ""
             return [
-                {"kind": "text", "text": f"{name} · {DIFFICULTY_LABEL.get(rec.difficulty, rec.difficulty)}"},
+                {"kind": "text", "text": f"{name} · {routes.variant_label(rec.difficulty)}"},
                 {"kind": "text", "text": f"점 {len(rec.points)}개 (F 지점 {marked}개, 점프 {jumps}개){where}"},
                 {"id": "rec_auto", "kind": "toggle", "text": "자동 좌표 찍기", "on": rec.auto},
                 {"kind": "text", "text": self._rec_auto_hint(True)},
@@ -1162,11 +1194,11 @@ class PanelApp:
             ]
 
         options = []
-        rec_diffs = self._diffs(self.rec_dungeon)
+        rec_diffs = self._variants(self.rec_dungeon)
         for d in rec_diffs:
             # 고를 수 있는 경로 파일이 몇 개인지 (점 개수가 아니라)
             n = len(routes.local_routes(self.rec_dungeon, d, self.waypoint_dir))
-            options.append(DIFFICULTY_LABEL[d] + (f" (웨이포인트 {n}개)" if n else " (없음)"))
+            options.append(routes.variant_label(d) + (f" (웨이포인트 {n}개)" if n else " (없음)"))
         return [
             self._dungeon_row("rec_dungeon", self.rec_dungeon, True),
             {"id": "rec_difficulty", "label": "난이도", "kind": "dropdown", "options": options,

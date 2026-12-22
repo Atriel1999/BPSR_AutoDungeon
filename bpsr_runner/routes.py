@@ -43,7 +43,34 @@ class RouteFile(NamedTuple):
 
 
 def key_of(file_id: str, difficulty: str) -> str:
+    """difficulty 는 난이도 또는 마스터 단계까지 붙은 이름 (variant 참고)."""
     return f"{file_id}_{difficulty}"
+
+
+# 마스터는 단계마다 길·기믹이 달라서 (사용자: 마스터 6 은 다른 파일) 단계별로 파일을 나눈다.
+# 예전 파일·저장소의 'Master' 는 마스터 1 이다. 그래서 1단계는 이름을 그대로 'Master', 그 밖은 'Master6' 처럼 붙인다.
+def variant(difficulty: str, level=None) -> str:
+    """파일·저장소에 쓰는 난이도 이름: Hard / Master(=마스터 1) / Master6 …"""
+    if difficulty != "Master":
+        return difficulty
+    try:
+        n = int(level or 1)
+    except (TypeError, ValueError):
+        n = 1
+    return "Master" if n <= 1 else f"Master{n}"
+
+
+def split_variant(v: str):
+    """variant 의 반대: ('Master', '6') / ('Hard', None)."""
+    if v.startswith("Master"):
+        return "Master", (v[6:] or "1")
+    return v, None
+
+
+def variant_label(v: str) -> str:
+    base, level = split_variant(v)
+    name = {"Normal": "노멀", "Hard": "하드", "Master": "마스터"}.get(base, base)
+    return f"{name} {level}" if level else name
 
 
 def _meta(path: str) -> dict:
@@ -144,9 +171,26 @@ def has_route(file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> bool:
     return bool(local_routes(file_id, difficulty, base))
 
 
+def run_routes(file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> List[RouteFile]:
+    """실행할 때 고를 수 있는 경로: 그 단계의 것 + (마스터 2단계 이상이면) 마스터 1 파일도 시험 삼아.
+    마스터 1 파일로 돈 판은 클리어 기록을 올리지 않는다 (runner, borrowed 참고)."""
+    out = local_routes(file_id, difficulty, base)
+    if difficulty.startswith("Master") and difficulty != "Master":
+        for r in local_routes(file_id, "Master", base):
+            out.append(RouteFile(r.name, r.kind, "마스터 1 파일 · " + r.label, r.shared_id, r.recorder))
+    return out
+
+
+def borrowed(path: str, file_id: str, difficulty: str) -> bool:
+    """이 경로 파일이 다른 단계의 것인가 (마스터 6 에서 마스터 1 파일을 쓰는 경우)."""
+    name = os.path.basename(path)
+    key = key_of(file_id, difficulty)
+    return not (name == key + ".json" or name.startswith(key + "@") or name.startswith(key + "."))
+
+
 def chosen(settings, file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> Optional[RouteFile]:
     """settings 에서 고른 경로. 고른 파일이 없어졌으면 목록의 첫 번째(보통 내 녹화)."""
-    items = local_routes(file_id, difficulty, base)
+    items = run_routes(file_id, difficulty, base)
     want = (getattr(settings, "routes", None) or {}).get(key_of(file_id, difficulty), "")
     for r in items:
         if r.name == want:

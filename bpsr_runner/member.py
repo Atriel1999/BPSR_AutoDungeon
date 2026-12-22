@@ -283,19 +283,22 @@ class MemberLoop(threading.Thread):
             self._wait_town()
             return
         file_id, difficulty = found
+        # 마스터 단계는 파티장 표시(#AD던전.단계)에 있다. 단계마다 웨이포인트 파일이 다르다.
+        level = str(tag[1]) if difficulty == "Master" and tag and int(tag[1] or 0) > 0 else None
+        rv = routes.variant(difficulty, level)
         dungeon = DUNGEONS.get(file_id)
         name = dungeon.name_kr if dungeon else file_id
-        if not routes.has_route(file_id, difficulty, self.waypoint_dir):
-            self.on_log(f"[파티원] {name} ({difficulty})의 웨이포인트가 없습니다. 따라 들어오기만 했습니다.")
+        if not routes.run_routes(file_id, rv, self.waypoint_dir):
+            self.on_log(f"[파티원] {name} ({routes.variant_label(rv)})의 웨이포인트가 없습니다. 따라 들어오기만 했습니다.")
             self.on_status("안 따라감 - 이 PC에 이 던전 웨이포인트가 없음")
             self._wait_town()
             return
 
-        self.on_log(f"[파티원] {name} ({difficulty}) - 한 판 돕니다.")
+        self.on_log(f"[파티원] {name} ({routes.variant_label(rv)}) - 한 판 돕니다.")
         # 이 판만을 위한 설정. 패널에서 고른 던전은 파티원에게 의미가 없다.
         one = dataclasses.replace(
             self.settings, dungeon=file_id, season=dungeon.season if dungeon else self.settings.season,
-            difficulty=difficulty, master_level=None, repeat_limited=True, repeat_count=1,
+            difficulty=difficulty, master_level=None, route_level=level, repeat_limited=True, repeat_count=1,
             auto_enter=True, party_role="member", cheerup_treat=False,
             seal_shop=False)                        # 상점은 마을로 나온 뒤 이 루프가 들른다
         one.save = lambda *a, **k: None         # 임시 설정이 settings.json 을 덮어쓰지 않게

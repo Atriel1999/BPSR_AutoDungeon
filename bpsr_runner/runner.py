@@ -2628,7 +2628,8 @@ class BotRunner(threading.Thread):
                 self._status("오류")
                 return
 
-            wp_path = routes.chosen_path(s, dungeon.file_id, s.difficulty, WAYPOINT_DIR)
+            wp_path = routes.chosen_path(s, dungeon.file_id,
+                                         routes.variant(s.difficulty, s.route_level or s.master_level), WAYPOINT_DIR)
             try:
                 route = load_route(wp_path)
             except (FileNotFoundError, ValueError) as e:
@@ -2767,7 +2768,9 @@ class BotRunner(threading.Thread):
                 #    실패로 세면 연속 실패 카운터까지 올라가서, 다시 시작했을 때
                 #    멀쩡한 설정이 문제 있는 것처럼 보인다.
                 # 공유된 경로면 클리어/실패를 서버에 보낸다 (중지로 끝난 판은 빼고)
-                if ok or not self.stopped():
+                # 다른 단계 파일(마스터 6 에서 마스터 1 파일)로 돈 판은 그 파일의 기록을 흐리므로 안 보낸다
+                rv = routes.variant(s.difficulty, s.route_level or s.master_level)
+                if (ok or not self.stopped()) and not routes.borrowed(wp_path, dungeon.file_id, rv):
                     routes.report_async(wp_path, ok, getattr(s, "device_id", ""), self._log)
                 if ok:
                     self.stats.completed += 1

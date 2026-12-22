@@ -27,6 +27,8 @@ class BotSettings:
     shop_presets: List[dict] = field(default_factory=lambda: [
         {"name": f"프리셋 {i + 1}", "items": None} for i in range(3)])
     shop_preset: int = 0
+    # 파티원이 한 판 돌 때 파티장 표시에서 읽은 마스터 단계 (웨이포인트 파일 고르기에만 쓴다. 저장 안 해도 됨)
+    route_level: Optional[str] = None
     # 구매 목록 창에서 ▲▼로 정한 우선순위 (상품 이름 순서). 비어 있으면 기본 순서.
     shop_order: List[str] = field(default_factory=list)
     # 던전 시작 전에 고를 서약 (시즌 4 던전의 기둥 다섯 개): 치명타/행운/속공/숙련/만능. 빈 값 = 고르지 않음.
