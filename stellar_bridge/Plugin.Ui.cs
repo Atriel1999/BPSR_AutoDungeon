@@ -214,7 +214,7 @@ public sealed partial class Plugin
             _shopControl = _services.Windows.Register(new WindowRegistration(
                 Spec: new WindowSpec(
                     Id:          "autodungeon.shop",
-                    Title:       "공명 인장 구매 순서",
+                    Title:       "구매 목록",
                     DefaultRect: new WindowRect(_services.Framework.ScreenWidth - (PanelWidth + WinWidth + 40f), 160f, WinWidth, 0f),
                     Category:    WindowCategory.Tools,
                     Style:       WindowPanelStyle.GlassMenu)

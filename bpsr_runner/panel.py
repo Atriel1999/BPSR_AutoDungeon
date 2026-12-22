@@ -30,11 +30,12 @@ import os
 import uuid
 from typing import Callable, List, Optional
 
-from . import oath, routes, shop
+from . import oath, routes
 from .api import Position
 from .dungeons import DUNGEONS
 from .recorder import MAX_SPACING, MIN_SPACING, Recorder
 from .settings import BotSettings
+from . import shop
 from .shop import SEAL_CAP
 
 # 하드는 빼고 보여준다. 돌 이유가 없고 시즌 4부터는 난이도 자체가 없어진다.
@@ -84,9 +85,9 @@ class PanelApp:
         self.notice = ""                     # 패널에 한 줄로 보여줄 안내 (마지막 것만)
         self.dessert = None                  # (가방의 개수, 효과 켜짐) - 게임에서 읽은 값. 모르면 None
         self.seals: Optional[int] = None     # 공명 인장 개수 - 게임에서 읽은 값. 모르면 None
-        self.shop_items: Optional[List[dict]] = None   # 시즌 엘리트 상점 목록 (구매 순서 창). None = 아직 안 받음
-        self.shop_note = ""
-        self.want_shop = False                         # agent 가 보고 상점 목록을 받는다
+        # '구매 목록' 창: 인장으로 사는 상점 상품 (게임에서 받은 것, 창을 열 때 agent 가 받아 온다). 모르면 None
+        self.shop_list: Optional[List[dict]] = None
+        self.shop_note = ""                  # 구매 목록 창 맨 위의 안내 한 줄
         self.recorder = Recorder(waypoint_dir)
         self.rec_dungeon = settings.dungeon
         self.rec_difficulty = settings.difficulty
@@ -282,16 +283,16 @@ class PanelApp:
                 self.tell("이번 판을 중단했습니다. 던전 입장 자동 확인은 켜진 채입니다.")
             return
 
+        # 구매 목록 창 (체크·프리셋). 판 사이에 settings 를 보고 사므로 도는 중에도 바꿀 수 있다.
+        if event_id == "open:shop" or event_id.startswith("shop"):
+            if self._handle_shop(event_id, value):
+                return
+
         # 공명 인장 자동 구매는 판과 판 사이에 settings 를 보고 정하므로, 도는 중에도 바꿀 수 있다.
         if event_id == "seal_shop":
             s.seal_shop = value == "1"
             s.save()
             self.notice = ""
-            return
-
-        # ----- 공명 인장 구매 순서 창 -----
-        if event_id == "shop_open" or event_id.startswith("so_"):
-            self._handle_shop(event_id)
             return
 
         # ----- 웨이포인트 받기 창 -----
@@ -835,7 +836,7 @@ class PanelApp:
                 ]),
                 "log": [],
                 "window": self._dl_window(),
-                "window2": self._shop_window(),
+                "window2": self._shop_popup(),
             }
 
         return {
@@ -850,7 +851,7 @@ class PanelApp:
             ]),
             "log": [],
             "window": self._dl_window(),
-                "window2": self._shop_window(),
+            "window2": self._shop_popup(),
         }
 
     def _member_rows(self) -> List[dict]:
@@ -859,7 +860,7 @@ class PanelApp:
             {"kind": "text", "text": "파티장이 오토던전으로 시작한 판만 따라 돕니다."},
             {"id": "treat", "kind": "toggle", "text": self._dessert_text(),
              "on": bool(s.cheerup_treat), "enabled": True},
-            *self._seal_rows(),
+            self._seal_row(),
             self._oath_row(True),
             # 켜 두면: 파티장이 입장할 때 뜨는 확인을 받아주고, 들어간 던전을 따라 돈다.
             {"id": "member_auto", "kind": "toggle", "text": "던전 입장 자동 확인",
@@ -913,7 +914,7 @@ class PanelApp:
         rows.append({"id": "treat", "kind": "toggle", "text": self._dessert_text(),
                      "on": bool(s.cheerup_treat), "enabled": idle})
         # 공명 인장이 200개(최대)가 되면 판 사이에 엘리트 상점에서 산다 (shop.py). 도는 중에도 켜고 끈다.
-        rows += self._seal_rows()
+        rows.append(self._seal_row())
         rows.append(self._oath_row(idle))
         # 시작/중지는 버튼 하나. 도는 중에는 플러그인 쪽 비상 정지도 같이 건다 ("stop").
         if busy:
@@ -945,73 +946,141 @@ class PanelApp:
             text += " · 효과 켜짐"
         return text
 
-    def _seal_rows(self) -> List[dict]:
-        """공명 인장 자동 구매 스위치와 구매 순서 창 버튼 (파티장·혼자·파티원 패널 모두). 도는 중에도 바꾼다."""
-        return [{"id": "seal_shop", "kind": "toggle", "text": self._seal_text(),
-                 "on": bool(getattr(self.settings, "seal_shop", True)), "enabled": True},
-                {"id": "shop_open", "kind": "button", "text": "공명 인장 구매 순서 정하기"}]
+    def _seal_row(self) -> dict:
+        """공명 인장 자동 구매 스위치 (파티장·혼자·파티원 패널 모두). 도는 중에도 켜고 끈다.
+        옆의 '구매 목록' 버튼은 무엇을 살지 고르는 창을 연다 ('open:' 으로 시작하는 id 는 플러그인이 창을 띄운다)."""
+        return {"id": "seal_shop", "kind": "toggle", "text": self._seal_text(),
+                "on": bool(getattr(self.settings, "seal_shop", True)), "enabled": True,
+                "buttons": [{"id": "open:shop", "text": "구매 목록"}]}
 
-    # --- 공명 인장 구매 순서 창 ("window2") ------------------------------------------
+    # --- 구매 목록 창 ---------------------------------------------------------
 
-    def _shop_list(self) -> List[dict]:
-        return shop.ordered(self.shop_items or [], self.settings.seal_order or None)
-
-    def _handle_shop(self, event_id: str) -> None:
+    def _shop_picks(self) -> List[str]:
+        """지금 체크된 상품 이름. 아직 안 골랐으면(None) 기본 체크 (재련석은 가장 높은 레벨만)."""
         s = self.settings
-        if event_id == "shop_open":
-            self.want_shop = True                # agent 가 게임 상점 목록을 받아 shop_items 에 넣는다
-            self.shop_note = "상점 목록을 받는 중..."
-            return
-        items = self._shop_list()
-        try:
-            i = int(event_id.rsplit("_", 1)[1])
-            it = items[i]
-        except (IndexError, ValueError):
-            return
-        keys = [shop.key(x) for x in items]
-        if event_id.startswith("so_up_") and i > 0:
-            keys[i - 1], keys[i] = keys[i], keys[i - 1]
-            s.seal_order = keys
-        elif event_id.startswith("so_dn_") and i < len(keys) - 1:
-            keys[i + 1], keys[i] = keys[i], keys[i + 1]
-            s.seal_order = keys
-        elif event_id.startswith("so_buy_"):
-            buy = s.seal_buy if s.seal_buy is not None else [shop.key(x) for x in items if shop.default_buy(x)]
-            k = shop.key(it)
-            s.seal_buy = [x for x in buy if x != k] if k in buy else buy + [k]
-            if not s.seal_order:
-                s.seal_order = keys
-        else:
-            return
-        s.save()
+        if s.shop_items is not None:
+            return list(s.shop_items)
+        return shop.default_picks(self.shop_list or [])
 
-    def _shop_window(self) -> dict:
+    def _shop_items(self) -> List[dict]:
+        """창에 보이는 순서 = 우선순위."""
+        return shop.ordered(self.shop_list or [], self.settings.shop_order)
+
+    def _presets(self) -> List[dict]:
         s = self.settings
-        have = f"{self.seals}/{SEAL_CAP}" if self.seals is not None and self.seals >= 0 else "?"
-        lines = [f"보유 인장 {have} · {SEAL_CAP}개가 되면 위에서부터 '삼'으로 둔 상품을 삽니다.",
-                 "개수 제한이 없는 상품은 남은 인장을 다 쓰므로, 그 아래 상품은 사지 않게 됩니다."]
-        if self.shop_note:
-            lines.append(self.shop_note[:120])
+        presets = list(s.shop_presets or [])
+        while len(presets) < 3:
+            presets.append({"name": f"프리셋 {len(presets) + 1}", "items": None})
+        s.shop_presets = presets[:3]
+        if not 0 <= s.shop_preset < 3:
+            s.shop_preset = 0
+        return s.shop_presets
+
+    def _handle_shop(self, event_id: str, value: str) -> bool:
+        s = self.settings
+        presets = self._presets()
+        if event_id == "open:shop":
+            self.shop_note = ""
+            return True                      # 상품 목록은 agent 가 게임에서 받아 온다
+        if event_id.startswith(("shopchk:", "shopup:", "shopdn:")):
+            items = self._shop_items()
+            try:
+                i = int(event_id.split(":", 1)[1])
+                it = items[i]
+            except (ValueError, IndexError):
+                return True
+            if event_id.startswith("shopchk:"):
+                picks = self._shop_picks()
+                if it["name"] in picks:
+                    picks.remove(it["name"])
+                else:
+                    picks.append(it["name"])
+                s.shop_items = picks
+            else:
+                names = [x["name"] for x in items]
+                j = i - 1 if event_id.startswith("shopup:") else i + 1
+                if not 0 <= j < len(names):
+                    return True
+                names[i], names[j] = names[j], names[i]
+                s.shop_order = names
+            s.save()
+            self.shop_note = ""
+            return True
+        if event_id == "shop_preset":
+            try:
+                i = int(value)
+            except ValueError:
+                return True
+            if not 0 <= i < 3:
+                return True
+            s.shop_preset = i
+            p = presets[i]
+            if p.get("items") is None:
+                self.shop_note = f"'{p['name']}' 은 비어 있습니다 - 체크한 뒤 저장을 누르면 여기에 저장됩니다"
+            else:
+                s.shop_items = list(p["items"])
+                if p.get("order"):
+                    s.shop_order = list(p["order"])
+                self.shop_note = f"'{p['name']}' 을 불러왔습니다"
+            s.save()
+            return True
+        if event_id == "shop_preset_save":
+            p = presets[s.shop_preset]
+            p["items"] = self._shop_picks()
+            p["order"] = [x["name"] for x in self._shop_items()] or list(s.shop_order)
+            s.shop_items = list(p["items"])
+            s.save()
+            self.shop_note = f"'{p['name']}' 에 저장했습니다 ({len(p['items'])}개, 순서 포함)"
+            return True
+        if event_id == "shop_preset_name":
+            name = value.strip()[:20]
+            if name:
+                presets[s.shop_preset]["name"] = name
+                s.save()
+                self.shop_note = f"프리셋 이름을 '{name}' 으로 바꿨습니다"
+            return True
+        return False
+
+    def _shop_popup(self) -> dict:
+        s = self.settings
+        presets = self._presets()
+        lines: List[str] = []
+        head = "체크한 상품만 삽니다 (공명 인장이 다 찼을 때)"
+        if self.seals is not None and self.seals >= 0:
+            head = f"공명 인장 {self.seals}/{SEAL_CAP} · " + head
+        lines.append(self.shop_note or head)
+        lines.append("위에 있을수록 먼저 삽니다. 한정 상품을 먼저 사고, 남은 인장은 체크한 무제한 상품에 씁니다.")
         rows: List[dict] = []
-        if self.shop_items is None:
-            rows.append({"kind": "text", "text": "게임에 접속한 상태에서 상점 목록을 받습니다."})
-            rows.append({"id": "shop_open", "kind": "button", "text": "상점 목록 받기", "filled": True})
-            return {"title": "공명 인장 구매 순서", "lines": lines, "rows": rows}
-        items = self._shop_list()
-        todo = shop.plan(items, SEAL_CAP, s.seal_order or None, s.seal_buy)
-        lines.append(f"{SEAL_CAP}개라면: " + (", ".join(f"{t['name']} {t['num']}개" for t in todo) or "살 것 없음"))
-        for i, it in enumerate(items):
-            buy = shop.wants(it, s.seal_buy)
-            limit = ("제한 없음" if it["can"] < 0 else "이번 주 다 삼" if it["can"] == 0
-                     else f"{it['can']}개 남음")
-            tag = "이번 주 한정 · " if it["kind"] == shop.WEEKLY else ""
-            rows.append({"kind": "entry",
-                         "text": f"{i + 1}. {it['name']} · {tag}{limit} · 개당 {it['cost']}" + ("" if buy else " · 안 삼"),
-                         "buttons": [{"id": f"so_up_{i}", "text": "▲", "enabled": i > 0},
-                                     {"id": f"so_dn_{i}", "text": "▼", "enabled": i < len(items) - 1},
-                                     {"id": f"so_buy_{i}", "text": "삼" if buy else "안 삼", "filled": buy}]})
-        rows.append({"id": "shop_open", "kind": "button", "text": "상점 목록 다시 받기"})
-        return {"title": "공명 인장 구매 순서", "lines": lines, "rows": rows}
+        items = self._shop_items()
+        if self.shop_list is None:
+            rows.append({"kind": "text", "text": "게임에서 상점 목록을 받는 중입니다..."})
+        elif not items:
+            rows.append({"kind": "text", "text": "인장으로 살 수 있는 상품을 찾지 못했습니다"})
+        else:
+            todo = shop.plan_picks(items, SEAL_CAP, self._shop_picks(), s.shop_order)
+            lines.append(f"{SEAL_CAP}개라면: " + (", ".join(f"{shop.short_name(t['name'])} {t['num']}개" for t in todo)
+                                                  or "살 것 없음"))
+            picks = set(self._shop_picks())
+            for i, it in enumerate(items):
+                on = it["name"] in picks
+                if shop.unlimited(it):
+                    limit = "무제한"
+                elif it["can"] == 0:
+                    limit = "이번 주 다 삼"
+                else:
+                    limit = ("이번 주 " if it["kind"] == shop.WEEKLY else "") + f"{it['can']}개 남음"
+                rows.append({"kind": "entry",
+                             "text": f"{i + 1}. {shop.short_name(it['name'])} · {limit} · 개당 {it['cost']}",
+                             "buttons": [{"id": f"shopup:{i}", "text": "▲", "enabled": i > 0},
+                                         {"id": f"shopdn:{i}", "text": "▼", "enabled": i < len(items) - 1},
+                                         {"id": f"shopchk:{i}", "text": "■ 삼" if on else "□ 안 삼", "filled": on}]})
+        rows.append({"id": "shop_preset", "label": "프리셋", "kind": "dropdown",
+                     "options": [p.get("name") or f"프리셋 {i + 1}" for i, p in enumerate(presets)],
+                     "index": s.shop_preset})
+        rows.append({"kind": "buttons", "buttons": [{"id": "shop_preset_save", "text": "지금 체크·순서를 이 프리셋에 저장"}]})
+        rows.append({"id": "shop_preset_name", "label": "이름 바꾸기", "kind": "input",
+                     "text": presets[s.shop_preset].get("name") or ""})
+        return {"title": "구매 목록", "lines": lines, "rows": rows}
 
     def _seal_text(self) -> str:
         """스위치 옆 글자. 지금 인장이 몇 개인지 같이 보여준다 (게임에서 못 읽었으면 빼고)."""

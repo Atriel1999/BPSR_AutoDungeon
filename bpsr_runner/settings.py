@@ -6,7 +6,7 @@
 import json
 import os
 from dataclasses import asdict, dataclass, field
-from typing import Optional
+from typing import List, Optional
 
 CONFIG_PATH = os.path.join(os.path.dirname(__file__), "settings.json")
 
@@ -20,9 +20,15 @@ class BotSettings:
     cheerup_treat: bool = False          # 응원 간식 사용
     # 공명 인장(시즌 엘리트 포인트)이 200개가 되면 판과 판 사이에 엘리트 상점에서 산다 (shop.py).
     seal_shop: bool = True
-    # 구매 순서 창에서 정한 것. seal_order = 상품('이름|제한종류') 순서, seal_buy = 살 상품 (None = 기본).
-    seal_order: list = field(default_factory=list)
-    seal_buy: Optional[list] = None
+    # 공명 인장으로 살 물건 (상점 상품 이름). 패널의 '구매 목록' 창에서 체크한 것만 산다 (사용자, 2026-12-16).
+    # None = 아직 안 골랐다 -> 예전 순서(shop.LEGACY_PICKS)대로.
+    shop_items: Optional[List[str]] = None
+    # 구매 목록 프리셋 3개 {"name": 이름, "items": 상품 이름 목록 또는 None(빈 프리셋)} 과 지금 고른 번호.
+    shop_presets: List[dict] = field(default_factory=lambda: [
+        {"name": f"프리셋 {i + 1}", "items": None} for i in range(3)])
+    shop_preset: int = 0
+    # 구매 목록 창에서 ▲▼로 정한 우선순위 (상품 이름 순서). 비어 있으면 기본 순서.
+    shop_order: List[str] = field(default_factory=list)
     # 던전 시작 전에 고를 서약 (시즌 4 던전의 기둥 다섯 개): 치명타/행운/속공/숙련/만능. 빈 값 = 고르지 않음.
     oath: str = ""
 

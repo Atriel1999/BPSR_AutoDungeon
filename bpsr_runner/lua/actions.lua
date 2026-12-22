@@ -16,7 +16,7 @@
 -- 그래서 "시작만 시키고 바로 돌아온다". 됐는지는 봇이 게임 상태로 확인한다.
 
 local A = {}
-A.version = 32
+A.version = 37
 
 local function vm(name) return package.loaded["ui.view_model." .. name] end
 
@@ -262,43 +262,85 @@ local EXTRA_SKILL_TIMER = "__bb_extra_skill"
 -- 뛴 뒤 착지할 때까지 지켜본다. 낙하(14) 중에 rescue_y 아래로 내려갔는데 아직 땅을 못 밟았으면
 -- (거리가 모자라 발판 옆으로 떨어지는 중) 공중에서 한 번 더 뛴다 - 2단 점프. 평지 실측: 달리며 한 번
 -- 4.5~6m, 2단 9.1m. 착지하면 __bb_flight = "landed|뛴 자리에서 거리|2단 점프 횟수".
+-- 점프 진단 기록: 최근 점프 12개의 (누르기 전 8프레임 + 누른 뒤 50프레임) 상태·위치. 점프할 때만 쌓인다.
+-- 점프 시간은 프레임 수가 아니라 실제 시간으로 잰다. 예전에는 '5프레임 누름, 착지 뒤 3프레임'처럼 셌는데
+-- 이 PC(약 100fps)에 맞춘 값이라, FPS 가 다른 PC 에서는 누르는 시간·기다리는 시간이 달라졌다
+-- (지인 PC 에서 같은 경로 낙사, 2026-12-15). 아래 값은 100fps 에서의 예전 동작과 같다.
+local function now_s()
+  local ok, t = pcall(function() return UnityEngine.Time.realtimeSinceStartup end)
+  if ok and t then return t end
+  return os.clock()
+end
+local JUMP_HOLD = 0.05          -- 점프 키를 누르고 있는 시간 (최소 2프레임)
+local JUMP_GROUND_MIN = 0.03    -- 착지한 뒤 이만큼 연달아 땅에 있어야 누른다 (최소 2프레임)
+local JUMP_VERIFY = 0.08        -- 뗀 뒤 이만큼 안에 안 뜨면 다시 누른다
+local JUMP_TRIES = 4
+local FLIGHT_NO_AIR = 0.30      -- 누른 뒤 이만큼 한 번도 안 뜨면 '착지(안 뜸)'로 끝낸다
+local FLIGHT_MAX = 2.4
+
+-- 점프 진단 기록: 최근 점프 12개의 (누르기 전 8프레임 + 누른 뒤 50프레임) 상태·위치·누른 뒤 ms. 점프할 때만 쌓인다.
+local function trace_new(pre)
+  local all = rawget(_G, "__bb_jtrace")
+  if all == nil then all = {} rawset(_G, "__bb_jtrace", all) end
+  local t = { table.concat(pre or {}, " ") .. " |" }
+  all[#all + 1] = t
+  if #all > 12 then table.remove(all, 1) end
+  rawset(_G, "__bb_jtrace_cur", t)
+end
+
+local function trace_add(f, st, x, y, z, ms)
+  local t = rawget(_G, "__bb_jtrace_cur")
+  if t ~= nil and #t < 52 then t[#t + 1] = string.format("%d:%d:%.2f:%.2f:%.2f:%d", f, st, x, y, z, ms) end
+end
+
+function A.jump_trace()
+  local all = rawget(_G, "__bb_jtrace") or {}
+  local out = {}
+  for i = 1, #all do out[#out + 1] = table.concat(all[i], " ") end
+  return table.concat(out, "\n")
+end
+
 local function watch_flight(sx, sz, rescue_y)
   pcall(function() Z.GlobalTimerMgr:StopFrameTimer(FLIGHT_TIMER) end)
   rawset(_G, "__bb_flight", "air")
-  local frames, seen_air, rescued, release_in = 0, false, 0, nil
+  local t0 = now_s()
+  local frames, seen_air, rescued, release_at = 0, false, 0, nil
   Z.GlobalTimerMgr:StartFrameTimer(FLIGHT_TIMER, function()
     local ok = pcall(function()
       frames = frames + 1
-      if release_in ~= nil then
-        release_in = release_in - 1
-        if release_in <= 0 then release_in = nil Z.PlayerInputController:Jump(false) end
+      local el = now_s() - t0
+      if release_at ~= nil then
+        if el >= release_at then release_at = nil Z.PlayerInputController:Jump(false) end
         return
       end
       local ent = Z.EntityMgr.PlayerEnt
       local st = ent:GetLuaLocalAttrState()
       local p = ent:GetLocalAttrVirtualPos()
       local px, py, pz = p.x or p[1], p.y or p[2], p.z or p[3]
+      trace_add(frames, st, px, py, pz, math.floor(el * 1000))
       if AIR_STATES[st] then
         seen_air = true
         if st == 14 and rescued == 0 and rescue_y ~= nil and py < rescue_y then
           Z.PlayerInputController:Jump(true)
-          release_in = 5
+          release_at = el + JUMP_HOLD
           rescued = 1
         end
-      elseif seen_air or frames > 30 then
+      elseif seen_air or el > FLIGHT_NO_AIR then
         local dx, dz = px - sx, pz - sz
-        rawset(_G, "__bb_flight", string.format("landed|%.1f|%d", math.sqrt(dx * dx + dz * dz), rescued))
+        -- 4번째 칸: 한 번이라도 떴는가 (0 = 점프 입력이 무시됨), 5번째: 그때 상태
+        rawset(_G, "__bb_flight", string.format("landed|%.1f|%d|%d|%d", math.sqrt(dx * dx + dz * dz), rescued,
+                                                seen_air and 1 or 0, st or -1))
         Z.GlobalTimerMgr:StopFrameTimer(FLIGHT_TIMER)
         return
       end
-      if frames > 240 then
+      if el > FLIGHT_MAX then
         rawset(_G, "__bb_flight", "lost|0|" .. rescued)
         Z.GlobalTimerMgr:StopFrameTimer(FLIGHT_TIMER)
       end
     end)
-    if not ok and release_in ~= nil then
+    if not ok and release_at ~= nil then
       pcall(function() Z.PlayerInputController:Jump(false) end)
-      release_in = nil
+      release_at = nil
     end
   end, 1, -1)
 end
@@ -307,62 +349,121 @@ function A.flight_state()
   return tostring(rawget(_G, "__bb_flight") or "")
 end
 
+-- 실제로 뛰어올랐다고 볼 상태: 점프(3), 부유(16), 활공(17), 벽 타기(18). 낙하(14)는 아니다 - 앞 점프에서
+-- 내려오는 중에 누른 것은 게임이 무시하는데(2026-12-15 02:25 38번 기록: 누른 뒤 14 만 14프레임, 0.84m)
+-- 14 를 '떴다'로 세서 완료로 처리했고, 봇은 다음 지점(틈 위)으로 걸어갔다.
+local JUMP_UP_STATES = { [3] = true, [16] = true, [17] = true, [18] = true }
+
 function A.jump_at(x, z, r, pass_r, ttl_frames, rescue_y)
   pcall(function() Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER) end)
   rawset(_G, "__bb_jump_at", "armed")
-  local best, frames, release_in = 1e9, 0, nil
+  rawset(_G, "__bb_jump_try", "0|0|-1")
+  local t0 = now_s()
+  local ttl = (ttl_frames or 240) / 60.0          -- 봇은 60fps 기준 프레임 수로 넘긴다
+  local best, release_at, release_frames = 1e9, nil, 0
+  local ground_since, ground_frames, tries, verify_until, took_off, first_st = nil, 0, 0, nil, false, -1
+  local stood = false     -- 걸어 둔 뒤 한 번이라도 땅에 제대로 섰는가 (앞 점프에서 내려오는 중이면 false)
+  local ring = {}
+  local function press(px, pz, st, el)
+    trace_new(ring)
+    Z.PlayerInputController:Jump(true)
+    release_at = el + JUMP_HOLD
+    release_frames = 0
+    tries = tries + 1
+    verify_until = nil
+    if tries == 1 then first_st = st end
+    watch_flight(px, pz, rescue_y)
+  end
+  local function finish(ok)
+    rawset(_G, "__bb_jump_try", string.format("%d|%d|%d", tries, ok and 1 or 0, first_st))
+    rawset(_G, "__bb_jump_at", "done")
+    Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER)
+  end
   Z.GlobalTimerMgr:StartFrameTimer(JUMP_TIMER, function()
     local ok = pcall(function()
-      frames = frames + 1
-      if release_in ~= nil then
-        release_in = release_in - 1
-        if release_in <= 0 then
-          release_in = nil
+      local el = now_s() - t0
+      local ent = Z.EntityMgr.PlayerEnt
+      local st = ent:GetLuaLocalAttrState()
+      local air = AIR_STATES[st] == true
+      if air then
+        ground_since, ground_frames = nil, 0
+      else
+        if ground_since == nil then ground_since = el end
+        ground_frames = ground_frames + 1
+      end
+      local settled = (not air) and ground_frames >= 2 and (el - ground_since) >= JUMP_GROUND_MIN
+      if settled then stood = true end
+      if tries == 0 then
+        local q = ent:GetLocalAttrVirtualPos()
+        ring[#ring + 1] = string.format("%d:%.2f:%.2f:%.2f:%d", st, q.x or q[1], q.y or q[2], q.z or q[3],
+                                        math.floor(el * 1000))
+        if #ring > 8 then table.remove(ring, 1) end
+      end
+      if release_at ~= nil then
+        if tries > 0 and JUMP_UP_STATES[st] then took_off = true end
+        release_frames = release_frames + 1
+        if el >= release_at and release_frames >= 2 then
+          release_at = nil
           Z.PlayerInputController:Jump(false)
-          rawset(_G, "__bb_jump_at", "done")
-          Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER)
+          if took_off then finish(true) else verify_until = el + JUMP_VERIFY end
         end
         return
       end
-      if frames > ttl_frames then
+      if verify_until ~= nil then
+        -- 눌렀는데 아직 안 떴다: 조금 더 보고, 끝내 안 뜨면 땅에 선 채로 다시 누른다.
+        -- 떨어지는 중(14)이면 땅에 닿을 때까지 기다린다 (발판 밖으로 떨어지는 것은 watch_flight 의 2단 점프 몫).
+        if JUMP_UP_STATES[st] then finish(true) return end
+        if el >= verify_until and not air then
+          if tries >= JUMP_TRIES then finish(false) return end
+          local p = ent:GetLocalAttrVirtualPos()
+          press(p.x or p[1], p.z or p[3], st, el)
+        elseif el >= verify_until + 1.5 then
+          finish(false)
+        end
+        return
+      end
+      if el > ttl then
         rawset(_G, "__bb_jump_at", "expired")
         Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER)
         return
       end
-      local ent = Z.EntityMgr.PlayerEnt
       local p = ent:GetLocalAttrVirtualPos()
       local dx, dz = (p.x or p[1]) - x, (p.z or p[3]) - z
       local d = math.sqrt(dx * dx + dz * dz)
-      local st = ent:GetLuaLocalAttrState()
-      local air = AIR_STATES[st] == true
-      local edge_fall = (st == 14 and best <= pass_r and d > best + 0.15)
-      if (not air or edge_fall) and (d <= r or (best <= pass_r and d > best + 0.15)) then
-        Z.PlayerInputController:Jump(true)
-        release_in = 5
+      -- 발판 끝을 걸어 넘어 떨어지기 시작함: 땅에 섰다가 떨어질 때만. 앞 점프에서 내려오는 중의 14 는 아니다.
+      local edge_fall = (st == 14 and stood and best <= pass_r and d > best + 0.15)
+      if (settled or edge_fall) and (d <= r or (best <= pass_r and d > best + 0.15)) then
         rawset(_G, "__bb_jump_d", d)
-        watch_flight(p.x or p[1], p.z or p[3], rescue_y)
+        press(p.x or p[1], p.z or p[3], st, el)
       end
       if d < best then best = d end
     end)
-    if not ok and release_in ~= nil then
+    if not ok and release_at ~= nil then
       pcall(function() Z.PlayerInputController:Jump(false) end)
-      release_in = nil
+      release_at = nil
     end
   end, 1, -1)
   return "ok"
 end
 
--- 1단 점프 직후 2단 점프 -> 부유(Q) 를 순서대로 실행한다.
+function A.jump_try_state()
+  return tostring(rawget(_G, "__bb_jump_try") or "")
+end
+
+-- 1단 점프 직후 2단 점프 -> 부유(Q) 를 순서대로 실행한다. 시각은 1단 점프를 뗀 뒤 초 (예전 100fps 의
+-- 16·32·44·60 프레임과 같다 - FPS 가 달라도 같은 시각에 누른다).
+local FLOW_DOUBLE, FLOW_Q1, FLOW_Q2, FLOW_END = 0.16, 0.32, 0.44, 0.60
 local function start_flow_seq()
   pcall(function() Z.GlobalTimerMgr:StopFrameTimer(FLOW_SEQ_TIMER) end)
   local flow_state = Z.PbEnum("EActorState", "ActorStateFlow")
-  local f, rel = 0, nil
+  local t0 = now_s()
+  local rel_at, rel_frames, done2, q1, q2 = nil, 0, false, false, false
   Z.GlobalTimerMgr:StartFrameTimer(FLOW_SEQ_TIMER, function()
     local ok = pcall(function()
-      f = f + 1
-      if rel ~= nil then
-        rel = rel - 1
-        if rel <= 0 then rel = nil Z.PlayerInputController:Jump(false) end
+      local el = now_s() - t0
+      if rel_at ~= nil then
+        rel_frames = rel_frames + 1
+        if el >= rel_at and rel_frames >= 2 then rel_at = nil Z.PlayerInputController:Jump(false) end
         return
       end
       local ent = Z.EntityMgr.PlayerEnt
@@ -371,20 +472,25 @@ local function start_flow_seq()
         Z.GlobalTimerMgr:StopFrameTimer(FLOW_SEQ_TIMER)
         return
       end
-      if f == 16 then
+      if not done2 and el >= FLOW_DOUBLE then
         -- 2단 점프
+        done2 = true
         Z.PlayerInputController:Jump(true)
-        rel = 5
-      elseif f == 32 or f == 44 then
+        rel_at, rel_frames = el + JUMP_HOLD, 0
+      elseif done2 and not q1 and el >= FLOW_Q1 then
         -- 부유(Q) 시작
+        q1 = true
         Z.PlayerInputController:Flow(true)
-      elseif f > 60 then
+      elseif q1 and not q2 and el >= FLOW_Q2 then
+        q2 = true
+        Z.PlayerInputController:Flow(true)
+      elseif el > FLOW_END then
         Z.GlobalTimerMgr:StopFrameTimer(FLOW_SEQ_TIMER)
       end
     end)
-    if not ok and rel ~= nil then
+    if not ok and rel_at ~= nil then
       pcall(function() Z.PlayerInputController:Jump(false) end)
-      rel = nil
+      rel_at = nil
     end
   end, 1, -1)
 end
@@ -394,14 +500,16 @@ function A.flow_at(x, z, r, pass_r, ttl_frames)
   pcall(function() Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER) end)
   pcall(function() Z.GlobalTimerMgr:StopFrameTimer(FLOW_SEQ_TIMER) end)
   rawset(_G, "__bb_jump_at", "armed")
-  local best, frames, release_in = 1e9, 0, nil
+  local t0 = now_s()
+  local ttl = (ttl_frames or 240) / 60.0          -- 봇은 60fps 기준 프레임 수로 넘긴다
+  local best, release_at, release_frames = 1e9, nil, 0
   Z.GlobalTimerMgr:StartFrameTimer(JUMP_TIMER, function()
     local ok = pcall(function()
-      frames = frames + 1
-      if release_in ~= nil then
-        release_in = release_in - 1
-        if release_in <= 0 then
-          release_in = nil
+      local el = now_s() - t0
+      if release_at ~= nil then
+        release_frames = release_frames + 1
+        if el >= release_at and release_frames >= 2 then
+          release_at = nil
           Z.PlayerInputController:Jump(false)
           rawset(_G, "__bb_jump_at", "done")
           Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER)
@@ -409,7 +517,7 @@ function A.flow_at(x, z, r, pass_r, ttl_frames)
         end
         return
       end
-      if frames > ttl_frames then
+      if el > ttl then
         rawset(_G, "__bb_jump_at", "expired")
         Z.GlobalTimerMgr:StopFrameTimer(JUMP_TIMER)
         return
@@ -423,7 +531,7 @@ function A.flow_at(x, z, r, pass_r, ttl_frames)
       if d <= r or (best <= pass_r and d > best + 0.15) then
         if not air then
           Z.PlayerInputController:Jump(true)
-          release_in = 5
+          release_at, release_frames = el + JUMP_HOLD, 0
           rawset(_G, "__bb_jump_d", d)
         elseif st ~= 16 then
           -- 이미 낙하 중(공중)에 부유 지점에 닿았으면 바로 부유(Q)를 켠다.
@@ -436,9 +544,9 @@ function A.flow_at(x, z, r, pass_r, ttl_frames)
       end
       if d < best then best = d end
     end)
-    if not ok and release_in ~= nil then
+    if not ok and release_at ~= nil then
       pcall(function() Z.PlayerInputController:Jump(false) end)
-      release_in = nil
+      release_at = nil
     end
   end, 1, -1)
   return "ok"
@@ -448,10 +556,11 @@ end
 function A.normal_attack(hold)
   Z.PlayerInputController:Attack(1, true)
   pcall(function() Z.GlobalTimerMgr:StopFrameTimer(EXTRA_SKILL_TIMER) end)
-  local left = tonumber(hold) or 4
+  -- hold 는 예전 100fps 기준 프레임 수 -> 초 (FPS 가 달라도 같은 시간 누른다, 최소 2프레임)
+  local until_t, n = now_s() + (tonumber(hold) or 4) / 100.0, 0
   Z.GlobalTimerMgr:StartFrameTimer(EXTRA_SKILL_TIMER, function()
-    left = left - 1
-    if left <= 0 then
+    n = n + 1
+    if n >= 2 and now_s() >= until_t then
       pcall(function() Z.PlayerInputController:Attack(1, false) end)
       Z.GlobalTimerMgr:StopFrameTimer(EXTRA_SKILL_TIMER)
     end
@@ -505,10 +614,10 @@ function A.use_extra_skill(force)
     pcall(function() Z.PlayerInputController:Attack(sid, true) end)
   end
   pcall(function() Z.GlobalTimerMgr:StopFrameTimer(EXTRA_SKILL_TIMER) end)
-  local left = 3
+  local until_t, n = now_s() + 0.03, 0        -- 예전 3프레임(100fps) = 0.03초, 최소 2프레임
   Z.GlobalTimerMgr:StartFrameTimer(EXTRA_SKILL_TIMER, function()
-    left = left - 1
-    if left <= 0 then
+    n = n + 1
+    if n >= 2 and now_s() >= until_t then
       for _, sid in ipairs(targets) do
         pcall(function() Z.PlayerInputController:Attack(sid, false) end)
       end
@@ -541,13 +650,14 @@ local EROSION_TIMER = "__bb_erosion_press"
 function A.press_on_buff(buff_id, min_layer, want_btn, ttl_frames)
   pcall(function() Z.GlobalTimerMgr:StopFrameTimer(EROSION_TIMER) end)
   rawset(_G, "__bb_erosion_press", "armed")
-  local frames, best = 0, 0
+  local best = 0
+  -- 봇은 ttl 초 x 240 으로 넘긴다 -> 실제 초 (+5초 여유: 봇 쪽 기다림이 먼저 끝나게)
+  local deadline = now_s() + (ttl_frames or 9600) / 240.0 + 5.0
   Z.GlobalTimerMgr:StartFrameTimer(EROSION_TIMER, function()
     pcall(function()
-      frames = frames + 1
       local n = buff_layer(buff_id)
       if n > best then best = n end
-      if frames > ttl_frames then
+      if now_s() > deadline then
         rawset(_G, "__bb_erosion_press", "expired|" .. tostring(best))
         Z.GlobalTimerMgr:StopFrameTimer(EROSION_TIMER)
         return

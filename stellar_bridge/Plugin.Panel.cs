@@ -259,7 +259,8 @@ public sealed partial class Plugin
         if (stop) RequestStop();                 // works even if the bot has stopped listening
         // "win_open" shows the second window right away (the bot still gets the event, to fill it)
         if (id == "win_open") { try { _winControl?.SetVisible(true); } catch { } }
-        if (id == "shop_open") { try { _shopControl?.SetVisible(true); } catch { } }
+        // "open:..." buttons show the purchase-list window right away (the bot fills it)
+        if (id.StartsWith("open:", StringComparison.Ordinal)) { try { _shopControl?.SetVisible(true); } catch { } }
         if (id.Length == 0 || _uiEvents.Count >= 200) return;
         _uiEvents.Enqueue(new UiEvent(id, value));
     }
@@ -419,6 +420,14 @@ public sealed partial class Plugin
                     },
                     Enabled: () => row()?.Enabled ?? false),
                 new TextElement(() => row()?.Text ?? ""),
+                // optional button after the caption ("buttons"[0]), e.g. the purchase list
+                new ConditionalElement(
+                    () => (row()?.Buttons.Length ?? 0) > 0,
+                    new ButtonElement(
+                        Label:   () => { UiRow? r = row(); return r != null && r.Buttons.Length > 0 ? r.Buttons[0].Text : ""; },
+                        OnClick: () => { UiRow? r = row(); if (r != null && r.Buttons.Length > 0) Emit(r.Buttons[0].Id, "", r.Buttons[0].Stop); },
+                        Enabled: () => { UiRow? r = row(); return r != null && r.Buttons.Length > 0 && r.Buttons[0].Enabled; },
+                        Active:  () => { UiRow? r = row(); return r != null && r.Buttons.Length > 0 && r.Buttons[0].Filled; })),
             }, Gap: 8f)),
 
             Kind("input", new InputElement(

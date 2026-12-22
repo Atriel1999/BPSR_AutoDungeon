@@ -526,14 +526,19 @@ class MoveBridge:
             return None
 
     def dungeon_vars(self) -> dict:
-        """지금 던전의 변수들 {이름: 값} (퀘스트 진행도 같은 것). 던전 밖이거나 못 읽으면 빈 dict."""
+        """지금 던전의 변수들 {이름: 값} (퀘스트 진행도 같은 것). 던전 밖이거나 못 읽으면 빈 dict.
+
+        게임 자신의 읽기(dungeon_var VM 의 GetDungeonVarValue: ipairs 로 돌며 이름이 처음 맞는 것)와 똑같이 읽는다.
+        예전에는 pairs 로 돌며 같은 이름이 여럿이면 마지막 것을 썼다."""
         code = (
             "local out = {} "
             "pcall(function() "
             "  local list = Z.ContainerMgr.DungeonSyncData.dungeonVar.dungeonVarData "
-            "  for _, it in pairs(list.__data__ or list) do "
+            "  local seen = {} "
+            "  for _, it in ipairs(list) do "
             "    local d = it.__data__ or it "
-            "    out[#out + 1] = tostring(d.name) .. '=' .. tostring(d.value) "
+            "    if not seen[d.name] then seen[d.name] = true "
+            "      out[#out + 1] = tostring(d.name) .. '=' .. tostring(d.value) end "
             "  end "
             "end) "
             "return table.concat(out, ';')")
@@ -546,6 +551,37 @@ class MoveBridge:
                 pass
         return out
 
+    def dungeon_vars_raw(self) -> str:
+        """진단용: 던전 변수 목록 그대로 (순서·중복 포함) + 게임 자신의 읽기 값 + 파티원별 개인 변수."""
+        return self.lua(
+            "local out = {} "
+            "pcall(function() "
+            "  local l = Z.ContainerMgr.DungeonSyncData.dungeonVar.dungeonVarData "
+            "  out[#out + 1] = 'n=' .. tostring(#l) "
+            "  for i, it in ipairs(l) do out[#out + 1] = i .. ':' .. tostring(it.name) .. '=' .. tostring(it.value) end "
+            "end) "
+            "pcall(function() "
+            "  local vm = Z.VMMgr.GetVM('dungeon_var') "
+            "  out[#out + 1] = 'game=' .. tostring(vm.GetDungeonVarValueByType(1, 'affix_value')) "
+            "    .. '/' .. tostring(vm.GetDungeonVarValueByType(1, 'affix_value_max')) "
+            "    .. ' personal=' .. tostring(vm.GetDungeonVarValueByType(2, 'affix_value')) "
+            "end) "
+            # 파티원마다 따로 가진 개인 변수 (게임: dungeonVarAll.dungeonVarAllMap[charId].dungeonVarData).
+            # 솔로면 비어 있다. 내 것은 me 로 표시한다.
+            "pcall(function() "
+            "  local me = Z.ContainerMgr.CharSerialize.charId "
+            "  local m = Z.ContainerMgr.DungeonSyncData.dungeonVarAll.dungeonVarAllMap "
+            "  local n = 0 "
+            "  for cid, it in pairs(m.__data__ or m) do "
+            "    n = n + 1 "
+            "    local vs = {} "
+            "    pcall(function() for _, d in ipairs(it.dungeonVarData) do vs[#vs + 1] = tostring(d.name) .. '=' .. tostring(d.value) end end) "
+            "    out[#out + 1] = (cid == me and 'me' or 'member') .. '(' .. tostring(cid) .. ')[' .. table.concat(vs, ',') .. ']' "
+            "  end "
+            "  out[#out + 1] = 'members=' .. n "
+            "end) "
+            "return table.concat(out, ' ')") or ""
+
     def flight_state(self) -> Tuple[str, float, int]:
         """마지막 점프의 결과: ("air"|"landed"|"lost"|"", 뛴 자리에서 착지까지 거리, 2단 점프 횟수)."""
         parts = (self.act("flight_state()") or "").split("|")
@@ -553,6 +589,18 @@ class MoveBridge:
             return parts[0], float(parts[1]) if len(parts) > 1 else 0.0, int(parts[2]) if len(parts) > 2 else 0
         except ValueError:
             return parts[0], 0.0, 0
+
+    def jump_trace(self) -> List[str]:
+        """최근 점프(최대 12개)의 진단 기록 - 한 줄에 한 점프 ('누르기 전 | 누른 뒤' 프레임들)."""
+        return [l for l in (self.act("jump_trace()") or "").split("\n") if l.strip()]
+
+    def jump_try_state(self) -> Tuple[int, bool, int]:
+        """마지막 jump_at 의 (누른 횟수, 떴는가, 처음 누를 때 상태). 아직 없으면 (0, False, -1)."""
+        parts = (self.act("jump_try_state()") or "").split("|")
+        try:
+            return int(parts[0]), parts[1] == "1", int(parts[2])
+        except (ValueError, IndexError):
+            return 0, False, -1
 
     def jump_at_state(self) -> str:
         """걸어 둔 점프: "armed" / "done" / "expired" / "cancel" / "" (걸어 둔 적 없음)."""

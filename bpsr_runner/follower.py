@@ -91,7 +91,11 @@ class FollowConfig:
     # 게임이 캐릭터를 앞쪽으로 옮겨 놓는 던전 (거울 속의 심판: 발판 뒤 잡몹을 다 잡으면 보스방으로 저절로 간다).
     # 한 번에 teleport_min 이상 튀었고 그 자리가 경로의 뒤쪽 지점 근처면, 그 사이 지점(F 워프 포함)은 건너뛴다.
     teleport_min: float = 20.0
-    warp_goal_wait: float = 180.0   # 워프 지점에서 처치 점수가 다 차기를 기다리는 최대 시간
+    boss_check_last: int = 15           # 경로 마지막 이만큼의 지점에서는 보스방에 들어왔는지 본다 (boss_arrived)
+    warp_goal_wait: float = 180.0
+    portal_btn: int = 621101            # 거울 마스터 포탈 F 버튼 (점수가 덜 찬 것으로 읽혀도 이 F 는 누른다)
+    portal_hunt_radius: float = 18.0    # 포탈 자리에서 처치 점수가 모자라면 이 안의 적까지 잡으러 간다 (거울 마지막 섬 73~78 이 포탈에서 12m 안, 앞 섬 71 은 19m - 틈 건너로 걸어가지 않게)
+    portal_near: float = 25.0           # 처치 점수 워프 지점에서 이 거리 안에 뜬 F 를 포탈로 본다 (지점 기준)   # 워프 지점에서 처치 점수가 다 차기를 기다리는 최대 시간
     teleport_near: float = 8.0
 
     # --- 워프 지점 (waypoint_actions 중 F를 누르면 순간이동하는 곳) ---
@@ -166,8 +170,14 @@ class Follower:
                  wait_prompt: Optional[Callable[[float], bool]] = None,
                  bridge: Optional[MoveBridge] = None,
                  on_no_damage: Optional[Callable[[], None]] = None,
-                 warp_goal: Optional[Callable[[], Optional[tuple]]] = None):
+                 warp_goal: Optional[Callable[[], Optional[tuple]]] = None,
+                 boss_arrived: Optional[Callable[[], bool]] = None):
         self.api = api
+        # 경로 끝 무렵에 '이미 보스방에 들어왔는가'(보스방 컷신, 가까운 보스)를 묻는 함수. True 면 남은 지점을
+        # 건너뛰고 완주로 끝낸다 - 거룡의 발톱은 259번 전에 컷신이 나오고, 그 뒤 259번에 닿으려고 17초 동안
+        # 뛰고 날다가 건너뛰었다 (2026-12-15 01:12, 그동안 패널은 '주행 중').
+        self.boss_arrived = boss_arrived
+        self._at_boss = False
         self.kb = kb
         # 있으면 키 대신 이걸로 걷는다 (게임 내 플러그인이 이동 스틱을 직접 민다).
         # 도중에 끊기면 None으로 바꾸고 키 입력으로 돌아간다.
@@ -190,6 +200,8 @@ class Follower:
         self._warp_failed: Optional[int] = None   # 워프 확인에 실패한 지점 번호
         self._last_enemy_poll = 0.0
         self._fights = 0
+        self._portal_checked: Tuple[float, bool] = (0.0, False)
+        self._names: Dict[str, str] = {}      # 적 id -> 게임이 알려 준 이름 (hit_info)
         self._ignored: Dict[str, str] = {}   # 못 때리는 것으로 본 적 id -> 이름 (이번 주행 동안 무시)
         self._cant_hit_told: set = set()     # '맞을 수 없음'이라 건너뛴다고 이미 알린 적 id
         self._priority_ids: Dict[str, str] = {}  # 지금 근처의 '먼저 잡을 적' id -> 이름 (cfg.fight_priority)
@@ -476,6 +488,8 @@ class Follower:
             keep = []
             for e in found:
                 cant, name = flags.get(e.id, (False, ""))
+                if name:
+                    self._names[e.id] = name
                 if not cant:
                     keep.append(e)
                     continue
@@ -512,6 +526,8 @@ class Follower:
         if not force and now - self._last_enemy_poll < self.cfg.fight_poll:
             return False
         self._last_enemy_poll = now
+        if self._goal_full():
+            return False        # 처치 점수가 다 찼다 - 남은 적은 잡을 필요 없다 (포탈 F 만 누르면 된다)
 
         if self._hunt_spirit_near(pos, should_stop):
             return True
@@ -675,6 +691,24 @@ class Follower:
         while time.time() < deadline:
             if should_stop():
                 return True
+            if self._goal_full():
+                self.log("  [전투] 처치 점수가 다 찼습니다 - 싸움을 그만두고 포탈로 갑니다")
+                return True
+            if self._portal_up():
+                # 거울 마스터: 포탈이 떴다 = 처치 점수가 다 찼다 (사용자). 그런데 포탈 직전 섬에서 봇이 HP 100% 그대로인
+                # 대상에 16초씩 붙어 있었다 (지인 로그 6판 모두 포탈 직전, 내 로그 03:14 - 사용자: 포탈을 적 취급).
+                # 포탈 F 가 보이면 더 싸울 이유가 없다 - 싸움을 그만두고, 남은 대상은 이번 주행에서 뺀다.
+                skipped = []
+                try:
+                    for e in self._enemies_near(self.api.position_or_last().xz):
+                        self._ignored[e.id] = "포탈이 뜬 뒤 남은 대상"
+                        skipped.append(f"{self._names.get(e.id) or '이름 없음'}(템플릿 {getattr(e, 'template_id', 0)}, "
+                                       f"HP {100.0 * e.hp / max(e.max_hp, 1):.0f}%)")
+                except Exception:
+                    pass
+                more = f" (남은 대상 {len(skipped)}개는 이번 주행에서 뺌: {', '.join(skipped)})" if skipped else ""
+                self.log(f"  [전투] 포탈 F 가 떴습니다 - 싸움을 그만두고 포탈로 갑니다{more}")
+                return True
 
             cur = self.api.position_or_last()
             if cur is None:
@@ -749,10 +783,19 @@ class Follower:
                 now = time.time()
                 if in_range_since is None:
                     in_range_since = now
+                if self._is_down():
+                    # 쓰러져 있는 동안(부활 대기)은 못 때린 시간으로 치지 않는다. 예전에는 이 사이에 16초가 차서
+                    # 멀쩡한 적을 '못 때리는 적'으로 무시했고, 거울 속의 심판 마지막 섬에서 처치 점수가 704/720 에
+                    # 멈춰 포탈 F 가 끝내 안 떴다 (지인 로그 2026-12-15 18:30·18:37 - 둘 다 부활 직후 무시).
+                    held = None
+                    in_range_since = None
+                    time.sleep(0.5)
+                    continue
                 if held is None:
                     held = (target.id, now, target.hp)
                 elif now - held[1] >= self.cfg.fight_untouchable_sec:
-                    name = getattr(target, "name", "") or "이름 모름"
+                    name = (getattr(target, "name", "") or self._names.get(target.id) or "이름 모름") \
+                        + f"(템플릿 {getattr(target, 'template_id', 0)})"
                     self._ignored[target.id] = name
                     self.log(f"  [전투] '{name}'(HP {hp_pct:.0f}%)에 {now - held[1]:.0f}초 붙어 있어도 피해가 "
                              "전혀 없습니다 - 지금은 못 때리는 적으로 보고 이번 주행에서는 무시합니다.")
@@ -809,50 +852,208 @@ class Follower:
         k0 = next((i for i, p in enumerate(pts) if p.number == wp.number), len(pts))
         return any(distance(cur.xz, pts[k].xz) <= self.cfg.teleport_near for k in range(k0 + 1, len(pts)))
 
-    def _wait_auto_warp(self, wp: Waypoint, should_stop: Callable[[], bool]) -> None:
-        """처치 점수가 다 차면 게임이 옮겨 주는 던전의 '워프 지점': F 는 없다. 남은 적을 잡으며 옮겨지기를 기다린다.
+    def _portal_up(self) -> bool:
+        """점수 워프 던전(거울)에서 포탈 F(portal_btn)가 지금 누를 수 있게 떠 있는가. 2초에 한 번만 게임에 묻는다."""
+        if self.warp_goal is None or self.bridge is None or not hasattr(self.bridge, "interactions"):
+            return False
+        now = time.time()
+        if now - self._portal_checked[0] < 2.0:
+            return self._portal_checked[1]
+        up = False
+        try:
+            up = any(p.get("cond") and p.get("btn") == self.cfg.portal_btn for p in self.bridge.interactions())
+        except (BridgeError, LuaError):
+            up = False
+        self._portal_checked = (now, up)
+        return up
 
-        녹화기는 위치가 한 번에 멀리 튀면 그 직전 자리를 'F 워프'로 찍는데, 이 던전은 F 없이 게임이 옮긴
-        것이다 (거울 속의 심판 61번 - 사용자: "섬 끝에 F 없다"). 끝내 안 옮겨지면 이번 판은 여기서 접는다.
-        단 마스터 난이도는 점수가 다 차면 그 자리에 F 가 뜨고 그걸 눌러야 넘어간다 - 점수가 다 찼을 때 내 근처에
-        F 가 있으면 누른다.
+    def _is_down(self) -> bool:
+        """내 캐릭터가 쓰러져 있는가 (상태 9). 못 읽으면 False."""
+        if self.bridge is None or not hasattr(self.bridge, "actor_state"):
+            return False
+        try:
+            return self.bridge.actor_state() == 9
+        except (BridgeError, LuaError):
+            return False
+
+    def _goal_full(self) -> bool:
+        """처치 점수가 다 찼는가 (처치 점수로 넘어가는 던전만, 2초마다 한 번 읽는다). 못 읽으면 False."""
+        if self.warp_goal is None:
+            return False
+        now = time.time()
+        if now - getattr(self, "_goal_polled", 0.0) >= 2.0:
+            self._goal_polled = now
+            try:
+                g = self.warp_goal()
+            except Exception:
+                g = None
+            self._goal_last = g
+        g = getattr(self, "_goal_last", None)
+        return g is not None and g[1] > 0 and g[0] >= g[1]
+
+    def _portal_prompt(self, wp: Waypoint, btn: Optional[int] = None) -> Optional[dict]:
+        """워프 지점 근처(portal_near 안)에 뜬, 지금 누를 수 있는 F 중 지점에 가장 가까운 것.
+
+        내 위치가 아니라 녹화한 워프 지점 기준이다 - 싸우다 밀려나 6m 밖에 있어도 포탈을 찾는다.
+        위치를 모르는 F 는 고르지 않는다 (그쪽으로 걸어갈 수 없다)."""
+        best: Optional[Tuple[float, dict]] = None
+        for p in self.bridge.interactions():
+            if not p.get("cond") or p.get("x") is None:
+                continue
+            if btn is not None and p.get("btn") != btn:
+                continue
+            d = distance(wp.xz, Vec2(float(p["x"]), float(p["z"])))
+            if d <= self.cfg.portal_near and (best is None or d < best[0]):
+                best = (d, p)
+        return best[1] if best is not None else None
+
+    def _wait_auto_warp(self, wp: Waypoint, should_stop: Callable[[], bool]) -> None:
+        """처치 점수가 다 차면 넘어가는 던전의 '워프 지점'(거울 속의 심판 78번).
+
+        하드는 점수가 다 차면 게임이 저절로 옮겨 준다 (사용자: "섬 끝에 F 없다"). 마스터는 저절로 안 옮겨 주고
+        그 자리에 포탈 F(버튼 621101)가 뜬다 - 눌러야 넘어간다 (2026-12-14 실측). 그래서:
+          - 점수가 덜 찼으면 남은 적을 잡으며 기다린다. 그래도 포탈 F(621101)가 뜨면 바로 누른다 (봇이 읽는 점수와
+            게임이 포탈을 띄우는 기준이 다를 때가 있다)
+          - 다 찼으면 싸우지 않는다. 지점 근처의 F 를 찾아 그 F 의 실제 위치까지 걸어가서 그 F 를 누르고,
+            3초 안에 옮겨졌는지 본다. 안 옮겨졌으면 F 위에 더 바짝 붙어 다시 누른다
+          - F 가 없으면 지점에 서서 기다린다 (하드: 게임이 옮겨 준다)
+        끝내 안 옮겨지면 이번 판은 여기서 접는다.
         """
         deadline = time.time() + self.cfg.warp_goal_wait
-        last_log, last_f, g = 0.0, 0.0, None
+        last_log, g, presses, retry_at = 0.0, None, 0, time.time()
+        portal_seen_at, told_early, stall = 0.0, False, None
+        self._log_score_raw(wp, "포탈 자리 도착")
         while time.time() < deadline and not should_stop():
             if self._moved_on_from(wp):
-                self.log(f"  [{wp.number}번] 처치 점수가 다 차서 게임이 보스방 쪽으로 옮겨 줬습니다")
+                how = f"포탈 F 를 {presses}번 눌러" if presses else "게임이"
+                self.log(f"  [{wp.number}번] 처치 점수가 다 차서 {how} 보스방 쪽으로 넘어갔습니다")
                 return
             try:
                 g = self.warp_goal()
             except Exception:
                 g = None
+            full = g is None or (g[1] > 0 and g[0] >= g[1])
             now = time.time()
-            # 마스터 난이도는 점수가 다 차도 저절로 안 옮겨 주고, 그 자리에 F(버튼 621101)가 뜬다 - 눌러야 넘어간다
-            # (2026-12-14 마스터 1: 774/720 에서 1분 넘게 서 있었음, F 한 번에 보스방으로).
-            if (g is None or g[0] >= g[1]) and now - last_f >= 2.0:
-                last_f = now
-                if self._interact():
-                    self.log(f"  [{wp.number}번] 처치 점수가 다 차서 뜬 F 를 눌렀습니다 - 옮겨지기를 기다립니다")
-                    time.sleep(1.0)
-                    continue
+            if g is not None and not full:
+                if stall is None or stall[0] != g[0]:
+                    stall = (g[0], now, False)
+                elif not stall[2] and now - stall[1] >= 30.0:
+                    stall = (g[0], stall[1], True)
+                    self._log_score_raw(wp, f"점수가 30초째 {g[0]} 에서 안 오름")
             if now - last_log >= 10.0:
                 last_log = now
                 if g is not None:
                     note = f" ({g[2]})" if len(g) > 2 and g[2] else ""
-                    self.log(f"  [{wp.number}번] 처치 점수 {g[0]}/{g[1]}{note} - 다 차면 게임이 보스방으로 "
-                             "옮겨 줍니다. 남은 적을 잡으며 기다립니다")
+                    tail = "포탈 F 를 찾아 누릅니다" if full else "다 차면 포탈로 갑니다. 남은 적을 잡으며 기다립니다"
+                    self.log(f"  [{wp.number}번] 처치 점수 {g[0]}/{g[1]}{note} - {tail}")
                 else:
-                    self.log(f"  [{wp.number}번] 게임이 보스방으로 옮겨 주기를 기다립니다 (남은 적을 잡으며)")
+                    self.log(f"  [{wp.number}번] 처치 점수를 못 읽었습니다 - 포탈 F 를 찾으며 기다립니다")
+            # 포탈 F 는 점수와 상관없이 늘 찾는다. 봇이 읽는 점수가 720 에 못 미쳐도 게임은 포탈을 띄운다
+            # (지인 로그 2026-12-15 18:58·19:06·19:14·19:21: 704~712/720 에서 봇은 기다리기만 했고 사람이 F 를 눌러
+            # 넘어감 - 18:30·18:37 은 아무도 안 눌러 180초 뒤 판을 접었다). 점수가 덜 찼을 때는 포탈 버튼만 본다.
+            p = None
+            if self.bridge is not None and (full or now - portal_seen_at >= 1.0):
+                portal_seen_at = now
+                try:
+                    p = self._portal_prompt(wp, None if full else self.cfg.portal_btn)
+                except (BridgeError, LuaError):
+                    p = None
+            if p is not None:
+                if not full and not told_early:
+                    told_early = True
+                    self.log(f"  [{wp.number}번] 처치 점수는 {g[0]}/{g[1]} 로 읽히지만 포탈 F 가 떠 있습니다 - 누릅니다")
+                    self._log_score_raw(wp, "포탈이 떴는데 점수가 덜 참")
+                if self._press_portal(wp, p, presses, should_stop):
+                    presses += 1
+                continue
+            if full and self.bridge is not None:
+                # F 가 아직 없다 - 지점에 서서 기다린다 (하드는 게임이 옮겨 준다)
+                self._hold_at(wp, should_stop, 1.0)
+                continue
+            # 점수가 모자란데 근처에 잡을 적이 없다: 무시해 둔 적을 다시 잡으러 가고, 더 넓게 찾는다.
+            if not full and now - retry_at >= 15.0:
+                retry_at = now
+                if self._ignored:
+                    self.log(f"  [{wp.number}번] 처치 점수가 모자랍니다 - 못 때린다고 무시했던 적 "
+                             f"{len(self._ignored)}마리를 다시 잡으러 갑니다")
+                    self._ignored.clear()
             pos = self.api.position_or_last()
-            if pos is None or not self._maybe_fight(pos.xz, should_stop, force=True):
-                time.sleep(0.5)
+            radius0 = self.cfg.fight_radius
+            if not full:
+                self.cfg.fight_radius = max(radius0, self.cfg.portal_hunt_radius)
+            try:
+                fought = pos is not None and self._maybe_fight(pos.xz, should_stop, force=True)
+            finally:
+                self.cfg.fight_radius = radius0
+            if not fought:
+                if pos is not None and not full and distance(pos.xz, wp.xz) > 3.0 and self.bridge is not None:
+                    self._hold_at(wp, should_stop, 0.5)     # 싸우다 멀어졌으면 포탈 자리로 돌아와 기다린다
+                else:
+                    time.sleep(0.5)
         if should_stop():
             return
-        got = f" (처치 점수 {g[0]}/{g[1]})" if g is not None else ""
+        got = f" (처치 점수 {g[0]}/{g[1]}, 포탈 F {presses}번 누름)" if g is not None else ""
         self.log(f"  [{wp.number}번] {self.cfg.warp_goal_wait:.0f}초를 기다려도 옮겨지지 않았습니다{got}. "
                  "이번 회차를 여기서 중단합니다.")
         self._warp_failed = wp.number
+
+    def _log_score_raw(self, wp: Waypoint, why: str) -> None:
+        """처치 점수를 왜 못 읽는지 보려고, 게임의 던전 변수 목록을 그대로 남긴다 (지인 로그: 704 에서 멈춤)."""
+        raw = getattr(self.bridge, "dungeon_vars_raw", None)
+        if raw is None:
+            return
+        try:
+            self.log(f"  [{wp.number}번] [점수 진단] {why}: {raw()}")
+        except (BridgeError, LuaError) as e:
+            self.log(f"  [{wp.number}번] [점수 진단] {why}: 읽기 실패 {e}")
+
+    def _hold_at(self, wp: Waypoint, should_stop: Callable[[], bool], secs: float) -> None:
+        """지점(wp)으로 가서 secs 동안 서 있는다."""
+        end = time.time() + secs
+        while time.time() < end and not should_stop():
+            try:
+                self.bridge.move(wp.x, wp.z, radius=1.0, ttl=0.5)
+            except BridgeError:
+                pass
+            time.sleep(0.25)
+
+    def _press_portal(self, wp: Waypoint, p: dict, presses: int, should_stop: Callable[[], bool]) -> bool:
+        """포탈 F(p) 의 실제 위치로 가서 그 F 를 누르고 3초 동안 옮겨지는지 본다. 눌렀으면 True.
+
+        누를수록 더 바짝 붙는다 (1.5m -> 0.6m -> 0.3m). 누른 뒤 위치가 바뀌었는지는 부르는 쪽이 본다."""
+        target = Vec2(float(p["x"]), float(p["z"]))
+        radius = (1.5, 0.6, 0.3)[min(presses, 2)]
+        end = time.time() + 6.0
+        while time.time() < end and not should_stop():
+            cur = self.api.position_or_last()
+            if cur is not None and distance(cur.xz, target) <= radius + 0.2:
+                break
+            try:
+                self.bridge.move(target.x, target.z, radius=radius, ttl=0.5)
+            except BridgeError:
+                pass
+            time.sleep(0.2)
+        try:
+            self.bridge.stop()
+        except BridgeError:
+            pass
+        if should_stop():
+            return False
+        cur = self.api.position_or_last()
+        far = distance(cur.xz, target) if cur is not None else -1.0
+        try:
+            ok = self.bridge.interact(int(p["uuid"]))
+        except (BridgeError, LuaError) as e:
+            self.log(f"  [{wp.number}번] 포탈 F 를 누르지 못했습니다: {e}")
+            return False
+        self.log(f"  [{wp.number}번] 포탈 F 누름 ({presses + 1}번째, 버튼 {p.get('btn')}, F 까지 {far:.1f}m, "
+                 f"{'실행됨' if ok else '게임이 거부'}) - 옮겨지는지 봅니다")
+        end = time.time() + 3.0
+        while time.time() < end and not should_stop():
+            if self._moved_on_from(wp):
+                break
+            time.sleep(0.25)
+        return True
 
     def _warp_action_inner(self, wp: Waypoint, key: str,
                            should_stop: Callable[[], bool]) -> None:
@@ -1149,6 +1350,20 @@ class Follower:
             land_y = jump.y
         return min(jump.y, land_y) - self.cfg.jump_rescue_drop
 
+    def _log_jump_trace(self, why: str, count: int = 1) -> None:
+        """게임 안 점프 기록(최근 count 개)을 로그에 남긴다 - 다른 PC 의 낙사 원인을 로그로 보려고.
+
+        한 줄 형식: '누르기 전 8프레임(상태:x:y:z:ms) | 누른 뒤 프레임(번호:상태:x:y:z:누른 뒤 ms)'.
+        """
+        if self.bridge is None or not hasattr(self.bridge, "jump_trace"):
+            return
+        try:
+            lines = self.bridge.jump_trace()[-count:]
+        except (BridgeError, LuaError):
+            return
+        for l in lines:
+            self.log(f"  [점프 기록] {why}: {l}")
+
     def _report_flight(self) -> None:
         """게임이 지켜본 마지막 점프가 끝났으면 (착지 거리, 2단 점프로 구했는지) 로그에 남긴다."""
         if self._flight_of is None or self.bridge is None or time.time() - self._last_jump < 0.3:
@@ -1163,12 +1378,27 @@ class Follower:
                 self._flight_of = None
             return
         if state == "landed":
+            try:
+                tries, took_off, first_st = self.bridge.jump_try_state()
+            except (BridgeError, LuaError, AttributeError):
+                tries, took_off, first_st = 0, True, -1
+            retry = f" (점프 입력이 무시돼 {tries}번 눌렀습니다, 처음 상태 {first_st})" if tries > 1 else ""
             self.log(f"  [{self._flight_of}번] 착지 - 뛴 자리에서 {dist:.1f}m"
-                     + (" (모자라서 공중에서 한 번 더 뛰었습니다)" if rescued else ""))
-            # 점프가 짧게 끝나 틈 앞에 내려섰다 (검은 안개 요새 87번: 정상 3.9m, 가끔 1.4m -> 다음 지점(틈 위 공중)으로
-            # 걸어가다 낙사, 2026-12-01 08:10·08:20). 녹화된 다음 지점까지 거리의 40% 도 못 갔으면 다시 뛴다.
+                     + (" (모자라서 공중에서 한 번 더 뛰었습니다)" if rescued else "") + retry)
+            if dist < 1.5 and not rescued:
+                self._log_jump_trace(f"{self._flight_of}번 짧은 점프")
             pts = self.route.points
             k = next((i for i, p in enumerate(pts) if p.number == self._flight_of), None)
+            if tries > 0 and not took_off:
+                # 몇 번을 눌러도 안 떴다 - 틈 앞에 서 있거나 걸어 나가는 중이다. 물러났다가 다시 뛴다.
+                done = self._rejumps.get(self._flight_of, 0) if hasattr(self, "_rejumps") else 0
+                self.log(f"  [{self._flight_of}번] 점프가 끝내 안 됐습니다 ({tries}번 누름, 상태 {first_st})")
+                if k is not None and done < 2:
+                    self._short_jump = k
+                self._flight_of = None
+                return
+            # 점프가 짧게 끝나 틈 앞에 내려섰다 (검은 안개 요새 87번: 정상 3.9m, 가끔 1.4m -> 다음 지점(틈 위 공중)으로
+            # 걸어가다 낙사, 2026-12-01 08:10·08:20). 녹화된 다음 지점까지 거리의 40% 도 못 갔으면 다시 뛴다.
             # 기본 꺼짐: 164번(정상 착지 2.9m)이 1.8m 로 내려선 걸 짧은 점프로 보고 멀쩡히 건넌 뒤 되돌아갔다
             # (사용자 지적, 08:56). 87번 짧은 점프의 진짜 원인(점프 직전 대시)은 sprint_jump_room 으로 고쳤다.
             if self.cfg.rejump_short and k is not None and k + 1 < len(pts) and not rescued:
@@ -1797,15 +2027,49 @@ class Follower:
             except BridgeError:
                 self._scene0 = ""
 
+        self._at_boss = False
+        user_stop = should_stop
+        boss_from = max(0, total - self.cfg.boss_check_last)
+        boss_polled = [0.0]
+
+        def should_stop() -> bool:
+            # 사용자 중지 + (경로 끝 무렵이면) 보스방에 들어왔는지. 들어왔으면 지금 하던 이동을 멈추게 한다.
+            if user_stop():
+                return True
+            if self._at_boss:
+                return True
+            if self.boss_arrived is None or self._cur_index < boss_from:
+                return False
+            now = time.time()
+            if now - boss_polled[0] < 1.0:
+                return False
+            boss_polled[0] = now
+            try:
+                self._at_boss = bool(self.boss_arrived())
+            except Exception:
+                self._at_boss = False
+            return self._at_boss
+
+        def at_boss_result(index: int) -> FollowResult:
+            left = [p.number for p in self.route.points[index:]]
+            self.log(f"  [주행] 보스방에 들어왔습니다 - 남은 지점 {left[0]}~{left[-1]}번은 건너뛰고 보스전으로 넘어갑니다"
+                     if left else "  [주행] 보스방에 들어왔습니다")
+            return FollowResult(True, total, "완주 (보스방 도착)", skipped, self._fights)
+
         try:
             while index < total:
+                self._cur_index = index
                 if should_stop():
+                    if self._at_boss and not user_stop():
+                        return at_boss_result(index)
                     return FollowResult(False, index, "사용자 중지", skipped,
                                         self._fights)
 
                 status, reached = self._goto(index, should_stop)
 
                 if status == "stopped":
+                    if self._at_boss and not user_stop():
+                        return at_boss_result(index)
                     return FollowResult(False, index, "사용자 중지", skipped,
                                         self._fights)
 
@@ -1849,6 +2113,7 @@ class Follower:
                     continue
 
                 if status == "teleported_back":
+                    self._log_jump_trace("낙사 직전 점프", 2)
                     self._spd_at = None
                     self._speed = 0.0
                     self._fast_told = False
@@ -1865,6 +2130,8 @@ class Follower:
                 # 워프가 안 됐으면 여기서 끝낸다. 그냥 진행하면 원래 방에 남은
                 # 채로 워프 저편의 좌표를 향해 걸어가 벽에 계속 비빈다.
                 if self._warp_failed is not None:
+                    if self._at_boss and not user_stop():
+                        return at_boss_result(index)
                     if should_stop():
                         return FollowResult(False, index, "사용자 중지", skipped)
                     return FollowResult(False, index,

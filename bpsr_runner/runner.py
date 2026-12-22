@@ -11,7 +11,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from . import boss_points, dungeon_ids, oath, party_signal, shop
 from .game_api import GameSceneAPI
@@ -295,6 +295,7 @@ class BotRunner(threading.Thread):
             # 한 번 실패했다고 꺼버리면 그 판의 컷신을 전부 놓친다 — 실제로 그랬다.
             return
         if name:
+            self._cut_skip_at = time.time()
             self._log(f"[스킵] 컷신/대화를 건너뛰었습니다 ({name})")
 
     def _status(self, text: str) -> None:
@@ -435,7 +436,8 @@ class BotRunner(threading.Thread):
                             config=cfg, log=self._log, warp_waypoints=warps,
                             wait_prompt=self._prompt_waiter(matcher),
                             bridge=bridge, on_no_damage=self._on_no_damage,
-                            warp_goal=self._warp_goal_reader(dungeon))
+                            warp_goal=self._warp_goal_reader(dungeon),
+                            boss_arrived=self._boss_arrived_check(dungeon, api))
         result = follower.run(self.stopped)
         follower.orientation.save()
 
@@ -454,6 +456,38 @@ class BotRunner(threading.Thread):
         self._log("[주행] 완주 - 보스방 도착")
         self._approach_boss(dungeon, matcher, api, win)
         return self._wait_for_clear(matcher, win, dungeon, api)
+
+    def _boss_arrived_check(self, dungeon, api):
+        """경로 끝 무렵에 '보스방에 이미 들어왔는가'를 보는 함수 (follower 가 1초마다 부른다). 못 보면 None.
+
+        보스방 컷신은 마지막 지점에 닿기 전에 나오기도 한다 (거룡의 발톱: 258번에서 컷신, 259번은 못 닿아
+        17초를 뛰고 날다 건너뜀 - 그동안 '주행 중'). 경로 끝 구간에 들어온 뒤 컷신을 건너뛰었거나 지금 컷신
+        화면이면 들어온 것으로 본다.
+        보스와의 거리는 쓰지 않는다 - 검은 안개 요새는 162~164번 점프 발판이 보스에서 31~35m 라, 거리로 보면
+        점프 도중에 경로를 끝내고 보스 쪽으로 걸어가 떨어진다.
+        처치 점수로 게임이 옮겨 주는 던전(거울 속의 심판)은 옮겨짐을 따로 본다.
+        """
+        if self._actions_bridge() is None or self._bridge is None or getattr(dungeon, "warp_goal", None):
+            return None
+        first = [0.0]
+
+        def check() -> bool:
+            now = time.time()
+            if not first[0]:
+                first[0] = now
+            if getattr(self, "_cut_skip_at", 0.0) >= first[0] - 3.0:
+                self._log("[보스] 경로 끝 무렵에 컷신이 나왔습니다 - 보스방으로 봅니다")
+                return True
+            try:
+                st = self._bridge.state()
+            except BridgeError:
+                st = {}
+            if st.get("ui_cutscene"):
+                self._log("[보스] 경로 끝 무렵에 컷신 화면입니다 - 보스방으로 봅니다")
+                return True
+            return False
+
+        return check
 
     def _warp_goal_reader(self, dungeon):
         """처치 점수가 다 차면 보스방으로 옮겨 주는 던전이면, (지금, 최대) 를 게임에서 읽는 함수. 아니면 None."""
@@ -666,7 +700,8 @@ class BotRunner(threading.Thread):
             return
         self._status("상점 확인")
         try:
-            shop.spend_seals(b, self._log, self.stopped, settings=self.settings)
+            shop.spend_seals(b, self._log, self.stopped, picks=self.settings.shop_items,
+                              order=self.settings.shop_order)
         except Exception as e:          # 상점 때문에 던전을 못 도는 일은 없게 한다
             self._log(f"[상점] 건너뜁니다: {e}")
 
@@ -1698,6 +1733,7 @@ class BotRunner(threading.Thread):
                     self._wait_for_town(matcher, timeout=45.0)
                 return False
 
+            self._handle_orb_pools(api, dungeon)
             self._follow_moved_boss(api)
             self._watch_half_attack(api, self._actions_bridge(), dungeon)
             self._handle_boss_gimmick(api, dungeon)
@@ -2078,6 +2114,158 @@ class BotRunner(threading.Thread):
                 self._escape_after_gimmick(api, b, escape, dungeon)
         except (BridgeError, LuaError) as e:
             self._log(f"[보스] 기믹 처리 중 오류: {e}")
+        finally:
+            if paused:
+                self._set_auto_battle(True)
+
+    # 윌다(황폐한 정원) '헤루가의 그림자' (사용자 설명 2026-12-15, 22:01 실측):
+    # 보스 둘레 약 10m 에 초록 구슬 4개·파란 장판 4개가 생긴다. 구슬 위에 서면 구슬이 1~2m 뒤로 따라오고,
+    # 장판 2m 안에 들어오면 약 2초 뒤 구슬이 사라지며 그 장판은 보스 자리로 옮겨진다(다 쓴 장판).
+    # 개체 목록 전체(EntityDict)를 읽어야 보여서 무겁다 - 보스 HP 45% 아래에서만, 2초에 한 번만 본다.
+    ORB_BOSS_RATIO = 0.45
+    ORB_TAKE_DIST = 1.0         # 구슬에 이만큼 붙으면 따라오기 시작한다 (실측: 구슬 자리에 서면 붙음)
+    ORB_LOST_DIST = 5.0         # 데리고 가던 구슬이 이보다 멀어지면 다시 데리러 간다
+
+    def _orb_scan(self, b, ball_id: Tuple[int, ...], pool_id: int, boss: Optional[Vec2]):
+        reply = b.enemies(radius=45.0, dicts="EntityDict")
+        balls: Dict[str, Vec2] = {}
+        pools: List[Vec2] = []
+        for e in reply.get("enemies") or []:
+            if e.get("type") != "EntDummy" or not e.get("has_pos"):
+                continue
+            p = Vec2(float(e["x"]), float(e["z"]))
+            if e.get("base_id") in ball_id:
+                balls[str(e["id"])] = p
+            elif e.get("base_id") == pool_id and (boss is None or (p - boss).length > 2.5):
+                pools.append(p)          # 보스 자리로 옮겨진 장판은 이미 쓴 것
+        return balls, pools
+
+    ORB_OVERSHOOT = 1.5     # 구슬은 캐릭터 약 1m 뒤를 따라온다 - 장판을 이만큼 지나쳐 서야 구슬이 들어간다 (사용자 그림)
+
+    @classmethod
+    def _orb_stand(cls, ball: Vec2, pool: Vec2) -> Vec2:
+        """구슬이 있는 곳에서 장판으로 곧게 가서, 장판 한가운데를 ORB_OVERSHOOT 만큼 지나친 자리.
+
+        방향은 이때 한 번 정한다. 매번 '구슬 -> 장판' 방향을 새로 재면 구슬이 장판 가운데에 다다랐을 때
+        방향이 뒤집혀 캐릭터가 되돌아가며 구슬을 끌고 나온다.
+        """
+        d = pool - ball
+        if d.length < 0.3:
+            return pool
+        return Vec2(pool.x + d.x / d.length * cls.ORB_OVERSHOOT, pool.z + d.z / d.length * cls.ORB_OVERSHOOT)
+
+    @staticmethod
+    def _orb_follow_buff(b) -> bool:
+        """내게 '구슬이 따라오는 지목'(버프 884641)이 붙어 있는지."""
+        try:
+            return b.lua("local m = Z.BuffMgr:GetBuffItemMap(Z.EntityMgr.PlayerUuid) "
+                         "return m ~= nil and m[884641] ~= nil") == "true"
+        except (BridgeError, LuaError):
+            return False
+
+    def _handle_orb_pools(self, api: Optional[GameSceneAPI], dungeon) -> None:
+        cfg = getattr(dungeon, "boss_orb_pool", None) if dungeon is not None else None
+        if not cfg or api is None:
+            return
+        b = self._actions_bridge()
+        if b is None:
+            return
+        now = time.time()
+        if now - getattr(self, "_orb_polled", 0.0) < 2.0:
+            return
+        self._orb_polled = now
+        ball_id, pool_id = cfg
+        try:
+            boss = self._boss_pos(b)
+            hp, mx = getattr(self, "_boss_hp", 0), getattr(self, "_boss_max_hp", 0)
+            if boss is not None and mx > 0 and hp > mx * self.ORB_BOSS_RATIO:
+                return
+            balls, pools = self._orb_scan(b, ball_id, pool_id, boss)
+        except (BridgeError, LuaError):
+            return
+        if not balls or not pools:
+            return
+
+        self._log(f"[보스] 헤루가의 그림자 - 초록 구슬 {len(balls)}개를 파란 장판 {len(pools)}개에 넣습니다 "
+                  f"(자동전투 잠시 끔, 키 입력 없음)")
+        paused = self._set_auto_battle(False)
+        done = 0
+        target: Optional[str] = None
+        carrying = False
+        pool: Optional[Vec2] = None
+        since = time.time()
+        took_at: Optional[Vec2] = None      # 데리러 갈 때 구슬 자리 (구슬이 움직였으면 따라오는 것)
+        stand: Optional[Vec2] = None        # 구슬을 데리고 가서 설 자리 (장판을 지나친 곳)
+        last_diag = 0.0
+        deadline = time.time() + 120.0
+        try:
+            while time.time() < deadline and not self.stopped():
+                balls, pools = self._orb_scan(b, ball_id, pool_id, boss)
+                if not balls or not pools:
+                    break
+                pos = api.position_or_last()
+                if pos is None:
+                    time.sleep(0.5)
+                    continue
+                me = pos.xz
+                if target not in balls:
+                    if target is not None:
+                        done += 1
+                        self._log(f"      구슬 {done}개 사라짐 ({time.time() - since:.1f}초)")
+                    target = min(balls, key=lambda k: (balls[k] - me).length)
+                    carrying, pool, since, took_at = False, None, time.time(), balls[target]
+                elif time.time() - since > 30.0:
+                    # 한 구슬에 30초 넘게 걸리면 (못 데려가는 자리 등) 다른 구슬로 바꾼다
+                    others = [k for k in balls if k != target]
+                    if others:
+                        self._log("      구슬 하나에 30초가 넘어 다른 구슬로 바꿉니다")
+                        target = min(others, key=lambda k: (balls[k] - me).length)
+                        carrying, pool, since, took_at = False, None, time.time(), balls[target]
+                ball = balls[target]
+                gap = (ball - me).length
+                # 따라오는지: 게임이 내게 '구슬이 따라오는 지목'(884641)을 붙였거나, 구슬이 처음 자리에서 움직였다.
+                follow_buff = self._orb_follow_buff(b)
+                moved = took_at is not None and (ball - took_at).length > 0.8
+                if not carrying and gap <= 3.0 and (follow_buff or moved):
+                    carrying = True
+                    pool = min(pools, key=lambda p: (p - ball).length)
+                    stand = self._orb_stand(ball, pool)
+                    self._log(f"      구슬이 따라옵니다 (지목 {'있음' if follow_buff else '없음'}, 구슬 {gap:.1f}m) "
+                              f"- 장판으로 갑니다 (x={pool.x:.1f}, z={pool.z:.1f}, {(pool - me).length:.1f}m)")
+                elif carrying and gap > self.ORB_LOST_DIST:
+                    self._log(f"      구슬이 {gap:.1f}m 떨어졌습니다 - 다시 데리러 갑니다")
+                    carrying, pool, took_at, stand = False, None, ball, None
+                if carrying and pool is not None and not any((p - pool).length < 0.5 for p in pools):
+                    pool = min(pools, key=lambda p: (p - ball).length)     # 그 장판이 먼저 쓰였다
+                    stand = self._orb_stand(ball, pool)
+                if carrying and stand is not None:
+                    dest, radius = stand, 0.4
+                    if (dest - me).length <= radius and pool is not None and (ball - pool).length > 1.2:
+                        # 섰는데 구슬이 장판에 안 들어왔다 - 지금 구슬 자리에서 다시 곧게 지나친다
+                        stand = self._orb_stand(ball, pool)
+                        dest = stand
+                else:
+                    dest, radius = ball, 0.2                        # 구슬 바로 위에 선다
+                if (dest - me).length > radius:
+                    b.move(dest.x, dest.z, radius=radius, ttl=1.2)
+                if time.time() - last_diag >= 1.5:
+                    last_diag = time.time()
+                    to_pool = f", 구슬-장판 {(ball - pool).length:.1f}m" if pool is not None else ""
+                    self._log(f"        [구슬] 나 ({me.x:.1f},{me.z:.1f}) 구슬 ({ball.x:.1f},{ball.z:.1f}) {gap:.1f}m"
+                              f"{to_pool} 지목 {int(follow_buff)} {'데려가는 중' if carrying else '데리러 가는 중'}")
+                time.sleep(0.5)
+            else:
+                if not self.stopped():
+                    self._log("[보스] 120초 안에 구슬을 다 못 넣었습니다 - 다시 싸웁니다")
+            if target is not None and not self.stopped():
+                try:
+                    left, _ = self._orb_scan(b, ball_id, pool_id, boss)
+                except (BridgeError, LuaError):
+                    left = {}
+                if not left:
+                    self._log("[보스] 구슬을 다 넣었습니다 - 다시 싸웁니다")
+        except (BridgeError, LuaError) as e:
+            self._log(f"[보스] 구슬 기믹 처리 중 오류: {e}")
         finally:
             if paused:
                 self._set_auto_battle(True)

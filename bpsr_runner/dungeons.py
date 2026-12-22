@@ -103,6 +103,9 @@ class Dungeon(NamedTuple):
     # 한쪽 변의 가운데(spots[i])로 가서 그쪽 반(pillars[i] 가 있는 반, 탱커 쪽)을 친다. 가운데에 '허식 장벽'.
     # 그 사이에 장벽을 넘어 반대쪽 기둥으로 가는 게 정답. pillars 와 spots 는 같은 순서 (spots[i] = pillars[i] 쪽을 침).
     boss_half: Optional[Tuple[str, Tuple[Tuple[float, float], ...], Tuple[Tuple[float, float], ...]]] = None
+    # 구슬을 장판에 넣는 기믹 (윌다 '헤루가의 그림자', 사용자 설명 2026-12-15): (구슬 base_id, 장판 base_id).
+    # 둘 다 게임 개체 목록(EntityDict)의 EntDummy 다. 구슬 위에 서면 구슬이 따라오고, 장판 위에서 구슬이 사라질 때까지 기다린다.
+    boss_orb_pool: Optional[Tuple[Tuple[int, ...], int]] = None   # ((구슬 base_id 들 - 마스터 색 바뀐 것 포함), 장판)
 
 
 DUNGEONS: Dict[str, Dungeon] = {
@@ -124,7 +127,10 @@ DUNGEONS: Dict[str, Dungeon] = {
     # 길목에 '아직 자라지 않은 환상꽃'(몬스터 6611039)이 있으면 그걸 먼저 잡아야 한다 (사용자, 2026-11-24).
     # F 지점은 'NPC 부르기 -> 30~40초 이벤트 -> 만진다(워프)' 순서라 follower 가 이벤트를 기다린다 (warp_event_wait).
     "DesolateGarden": Dungeon("DesolateGarden", "황폐한 정원", "4",
-                              fight_priority=("아직 자라지 않은 환상꽃",)),
+                              fight_priority=("아직 자라지 않은 환상꽃",),
+                              # 윌다 '헤루가의 그림자'(예고 0초에 브레이크가 안 나면): 초록 구슬 884640 -> 파란 장판 884642.
+                              # 안 넣으면 보스가 '분출'로 피해를 거의 안 받고, 세 번째(광폭) 끝에 전멸한다 (2026-12-15 20:27).
+                              boss_orb_pool=((884640, 884668, 884669, 884670, 884671), 884642)),
     "MirageMoonveilWilds": Dungeon("MirageMoonveilWilds", "미망・빛이 흐르는 들판", "4"),
     "MirageDarkMistFortress": Dungeon("MirageDarkMistFortress", "미망・검은 안개 요새", "4",
                                       boss_gimmick_f_tilde=True,
