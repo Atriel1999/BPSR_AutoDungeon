@@ -174,7 +174,7 @@ def _watch_f8(app: PanelApp) -> None:
 
     def on_press(key):
         if key == keyboard.Key.f8 and app.running():
-            app.add_log("F8 감지 - 중지합니다.")
+            app.tell("F8 감지 - 중지합니다.")
             app.stop()
 
     listener = keyboard.Listener(on_press=on_press)
@@ -255,6 +255,7 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
     dessert_at = 0.0
     seal_at = 0.0
     class_at = 0.0
+    loot_at = 0.0
     shop_poll_until = 0.0       # '구매 목록' 창을 열면 상점 목록을 받을 때까지 묻는다
     tag_check_at = 0.0
     jump_capture = False        # 녹화 중 점프 잡기가 게임에 켜져 있다
@@ -424,6 +425,17 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
                                 say("[파티] 지난 실행이 남긴 파티 설명의 표시를 지웠습니다")
                 except (BridgeError, LuaError):
                     pass                # 다음에 다시 읽는다.
+
+            # Which equipment the picked dungeon can give (reserve tab). Read once per dungeon, level and class.
+            need = app.loot_need()
+            if need is not None and time.time() >= loot_at:
+                loot_at = time.time() + 5.0
+                try:
+                    st = bridge.state()
+                    if st.get("in_world") and not st.get("ui_loading"):
+                        app.loot_table[need] = bridge.dungeon_loot(need[0], need[1])[1]
+                except (BridgeError, LuaError):
+                    pass
 
             if shop_poll_until:
                 if time.time() > shop_poll_until:

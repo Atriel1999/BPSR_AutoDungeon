@@ -667,6 +667,26 @@ class MoveBridge:
                     pass
         return out if out["cls_id"] > 0 else None
 
+    def bag_equips(self) -> dict:
+        """Equipment in the bag: {uuid: {"part", "best", "main", "sub", "name"}} (see bag_equips in actions.lua)."""
+        out = {}
+        for line in (self.act("bag_equips()") or "").split("\n"):
+            p = line.split("|", 5)
+            if len(p) == 6:
+                out[p[0]] = {"part": _to_int(p[1]), "best": p[2].startswith("1"),
+                             "main": _to_int(p[3]), "sub": _to_int(p[4]), "name": p[5]}
+        return out
+
+    def dungeon_loot(self, dungeon_id: int, master: int = 0) -> tuple:
+        """(class id, [(part, best, main, sub), ...]): equipment a clear can give to the current class."""
+        lines = (self.act(f"dungeon_loot({int(dungeon_id)}, {int(master)})") or "").split("\n")
+        rows = []
+        for line in lines[1:]:
+            p = line.split("|")
+            if len(p) == 4:
+                rows.append((_to_int(p[0]), p[1].startswith("1"), _to_int(p[2]), _to_int(p[3])))
+        return (_to_int(lines[0]) if lines[0] else 0), sorted(rows)
+
     def item_count(self, config_id: int) -> int:
         """가방에 있는 아이템(화폐 포함) 개수. 못 읽으면 -1."""
         try:

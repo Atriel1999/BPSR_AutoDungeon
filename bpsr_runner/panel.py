@@ -35,7 +35,7 @@ from .api import Position
 from .dungeons import DUNGEONS
 from .recorder import MAX_SPACING, MIN_SPACING, Recorder
 from .settings import BotSettings
-from . import shop
+from . import dungeon_ids, loot, shop
 from .shop import SEAL_CAP
 
 # 하드는 빼고 보여준다. 돌 이유가 없고 시즌 4부터는 난이도 자체가 없어진다.
@@ -43,12 +43,11 @@ from .shop import SEAL_CAP
 DIFFICULTIES = ("Normal", "Master")                     # 시즌 3 까지 (하드는 쓸 일이 없어 뺐다)
 DIFFICULTIES_S4 = ("Hard", "Master")                    # 시즌 4 부터: 노멀이 없어지고 하드로 합쳐졌다
 DIFFICULTY_LABEL = {"Normal": "노멀", "Hard": "하드", "Master": "마스터"}
-MASTER_LEVELS = ("1", "6")                               # 시즌 3 까지 보여주던 단계 (1인/2인이 열리는 곳)
-MASTER_LEVELS_S4 = tuple(str(i) for i in range(1, 21))   # 시즌 4: 마스터 1~20
-SOLO_MASTER_LEVELS = ("1", "6")
-ROUTE_MASTER_LEVELS = ("1", "6")                         # 웨이포인트 파일을 따로 두는 단계 (녹화·저장소)                          # 1인/2인으로 들어갈 수 있는 단계. 나머지는 3~5인
+MASTER_LEVELS = routes.ROUTE_MASTER_LEVELS               # only 1 and 6 are farmed (user), in every season
 # 서약 고르기 칸의 선택지. 빈 값 = 고르지 않음.
 OATH_CHOICES = ("",) + oath.OATHS
+NOTES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "patch_notes.txt")
+MAX_QUEUE = 7                                            # rows left on the tab (the plugin draws 16)
 
 
 def _season_no(season) -> int:
@@ -60,10 +59,6 @@ def _season_no(season) -> int:
 
 def difficulties_of(season) -> tuple:
     return DIFFICULTIES_S4 if _season_no(season) >= 4 else DIFFICULTIES
-
-
-def master_levels_of(season) -> tuple:
-    return MASTER_LEVELS_S4 if _season_no(season) >= 4 else MASTER_LEVELS
 
 
 class PanelApp:
@@ -113,6 +108,15 @@ class PanelApp:
         self.update_plugin = ""                  # 새 버전과 함께 오는 플러그인 버전 (모르면 "")
         self.plugin_version = ""                 # 지금 게임에 올라온 플러그인 버전 (모르면 "")
         self.want_update = False
+        self.notes_rows: Optional[List[dict]] = None     # patch notes, read once
+        # --- dungeon queue (reserve tab) ---
+        self.loot_table = {}                     # {(dungeon id, master level, class): [(part, best, main, sub)]}
+        self.q_target_on = False
+        self.q_target = {"part": 0, "main": 0, "sub": 0, "best": True}     # only [극] items count (user)
+        self.q_index = -1                        # entry running now, -1 = the queue is not running
+        self.q_base = 0                          # clears the entry already had when this run of it started
+        self.q_stop = False                      # stop was pressed: do not go on to the next entry
+        self.q_restore: Optional[dict] = None    # run-tab choices to put back when the queue ends
         if not settings.device_id:
             settings.device_id = uuid.uuid4().hex
             settings.save()
@@ -192,6 +196,9 @@ class PanelApp:
     # --- 상태 ---------------------------------------------------------------
 
     def running(self) -> bool:
+        return self.q_index >= 0 or self._runner_alive()
+
+    def _runner_alive(self) -> bool:
         return self.runner is not None and self.runner.is_alive()
 
     def has_route(self, file_id: str, difficulty: str) -> bool:
@@ -202,18 +209,12 @@ class PanelApp:
         d = DUNGEONS.get(file_id)
         return difficulties_of(d.season if d else self.season)
 
-    def _levels(self, file_id: str) -> tuple:
-        """그 던전의 시즌에서 고를 수 있는 마스터 단계."""
-        d = DUNGEONS.get(file_id)
-        return master_levels_of(d.season if d else self.season)
-
     def _variants(self, file_id: str) -> List[str]:
         """파일·저장소 단위: 마스터는 단계마다 (Hard, Master(=1), Master2 … ). routes.variant 참고."""
         out = []
         for d in self._diffs(file_id):
             if d == "Master":
-                # 파밍은 마스터 1·6 에서만 한다 (사용자) - 파일은 이 둘만. 다른 단계는 마스터 1 파일로 돈다.
-                out += [routes.variant("Master", lv) for lv in ROUTE_MASTER_LEVELS]
+                out += [routes.variant("Master", lv) for lv in MASTER_LEVELS]
             else:
                 out.append(d)
         return out
@@ -222,15 +223,7 @@ class PanelApp:
         """이 난이도의 웨이포인트가 하나라도 있는가 (마스터는 어느 단계든)."""
         if difficulty != "Master":
             return self.has_route(file_id, difficulty)
-        return any(self.has_route(file_id, routes.variant("Master", lv)) for lv in ROUTE_MASTER_LEVELS)
-
-    def _level_note(self, file_id: str, lv: str) -> str:
-        """단계 목록 옆 글자: 그 단계 파일이 있는지 (없으면 마스터 1 파일로 시험할 수 있는지)."""
-        if self.has_route(file_id, routes.variant("Master", lv)):
-            return ""
-        if lv != "1" and self.has_route(file_id, "Master"):
-            return " · 마스터 1 파일로"
-        return " · 웨이포인트 없음"
+        return any(self.has_route(file_id, routes.variant("Master", lv)) for lv in MASTER_LEVELS)
 
     def run_variant(self) -> str:
         s = self.settings
@@ -267,7 +260,7 @@ class PanelApp:
         elif not have and s.difficulty not in diffs:
             s.difficulty = diffs[0]
         if s.difficulty == "Master":
-            levels = self._levels(s.dungeon)
+            levels = MASTER_LEVELS
             if s.master_level not in levels:
                 have_lv = [lv for lv in levels if self.has_route(s.dungeon, routes.variant("Master", lv))]
                 s.master_level = (have_lv or levels)[0]
@@ -333,6 +326,10 @@ class PanelApp:
             self._handle_dl(event_id, index)
             return
 
+        if event_id.startswith("q_"):
+            self._handle_queue(event_id, value)
+            return
+
         # ----- 공유 -----
         if event_id.startswith("sh_") or event_id == "update":
             self._handle_share(event_id, index, value)
@@ -358,10 +355,9 @@ class PanelApp:
                 if i is not None:
                     s.difficulty = have[i]
             elif event_id == "master":
-                levels = self._levels(s.dungeon)
-                i = index(len(levels))
+                i = index(len(MASTER_LEVELS))
                 if i is not None:
-                    s.master_level = levels[i]
+                    s.master_level = MASTER_LEVELS[i]
             elif event_id == "route":
                 items = routes.run_routes(s.dungeon, self.run_variant(), self.waypoint_dir)
                 i = index(len(items))
@@ -589,6 +585,18 @@ class PanelApp:
         buttons = [{"id": "update", "text": "업데이트", "filled": True}] if self.update_version else []
         return {"kind": "entry", "text": text[:90], "buttons": buttons}
 
+    def _notes_window(self) -> dict:
+        """Patch notes window, opened by the button at the very bottom of the panel (plugin 0.8.2+)."""
+        if self.notes_rows is None:
+            try:
+                with open(NOTES_PATH, encoding="utf-8") as f:
+                    lines = [x.strip() for x in f if x.strip()]
+            except OSError:
+                lines = ["패치 노트를 읽지 못했습니다."]
+            self.notes_rows = [{"kind": "text", "text": "■ " + x[2:].replace(" | ", " · ") if x.startswith("# ")
+                                else x.replace("- ", "· ", 1) if x.startswith("- ") else x} for x in lines][:80]
+        return {"title": "패치 노트", "lines": [], "rows": self.notes_rows}
+
     def _with_version(self, tabs: list) -> list:
         for t in tabs:
             t["rows"] = [self._version_row()] + t["rows"]
@@ -810,15 +818,242 @@ class PanelApp:
             self.tell(f"이 던전({routes.variant_label(self.run_variant())})의 웨이포인트가 없습니다. "
                       "웨이포인트 저장소에서 받거나 '녹화' 탭에서 녹화하세요.")
             return
-        self.stats = None
+        s.loot_target = None
         self.notice = ""
         self.say("봇을 시작합니다. 중지는 패널의 버튼 또는 F8.")
-        self.runner = self.make_runner(s, self._on_log, self._on_status, self._on_stats,
+        self._launch()
+
+    def _launch(self) -> None:
+        self.stats = None
+        self.runner = self.make_runner(self.settings, self._on_log, self._on_status, self._on_stats,
                                        self._on_finished)
         self.runner.start()
 
-    def stop(self) -> None:
+    # --- dungeon queue ------------------------------------------------------
+
+    def _loot_key(self) -> Optional[tuple]:
+        s = self.settings
+        did = dungeon_ids.get(s.dungeon, s.difficulty)
+        cls = (self.my_class or {}).get("cls_id")
+        if not did or not cls:
+            return None
+        return did, int(s.master_level or 1) if s.difficulty == "Master" else 0, cls
+
+    def loot_need(self) -> Optional[tuple]:
+        """The loot table the reserve tab is missing (the agent reads it from the game)."""
+        if not self.q_target_on or self.running() or self.is_member():
+            return None
+        key = self._loot_key()
+        return key if key is not None and key not in self.loot_table else None
+
+    def _loot_rows(self) -> Optional[List[tuple]]:
+        return self.loot_table.get(self._loot_key())
+
+    def _fix_target(self) -> None:
+        """Drop choices this dungeon cannot give."""
+        rows = self._loot_rows()
+        for f in ("part", "main", "sub"):
+            if rows and self.q_target[f] not in loot.choices(rows, self.q_target, f):
+                self.q_target[f] = 0
+
+    def _handle_queue(self, event_id: str, value: str) -> None:
+        s, q = self.settings, self.settings.queue
+        if event_id == "q_toggle" and self.running():
+            self.stop()
+            return
         if self.running():
+            self.tell("도는 중에는 예약을 바꿀 수 없습니다. 먼저 중지하세요.")
+            return
+        self.notice = ""
+        if event_id == "q_when":
+            self.q_target_on = value == "1"
+        elif event_id in ("q_part", "q_main", "q_sub"):
+            f = event_id[2:]
+            opts = loot.choices(self._loot_rows() or [], self.q_target, f)
+            if value.isdecimal() and int(value) < len(opts):
+                self.q_target[f] = opts[int(value)]
+        elif event_id == "q_add":
+            self._queue_add()
+        elif event_id == "q_toggle":
+            self._queue_start()
+        elif event_id == "q_reset":
+            for e in q:
+                e["done"], e["state"] = 0, ""
+        elif event_id == "q_clear":
+            q.clear()
+        elif event_id.startswith(("q_up:", "q_dn:", "q_del:")):
+            i = int(event_id.split(":", 1)[1])
+            j = i - 1 if event_id.startswith("q_up:") else i + 1
+            if not 0 <= i < len(q):
+                return
+            if event_id.startswith("q_del:"):
+                q.pop(i)
+            elif 0 <= j < len(q):
+                q[i], q[j] = q[j], q[i]
+        self._fix_target()
+        s.save()
+
+    def _queue_add(self) -> None:
+        s = self.settings
+        self._fix_selection()
+        route = routes.chosen(s, s.dungeon, self.run_variant(), self.waypoint_dir)
+        target = None
+        if len(s.queue) >= MAX_QUEUE:
+            return self.tell(f"예약은 {MAX_QUEUE}개까지 넣을 수 있습니다.")
+        if route is None:
+            return self.tell("실행 탭에서 고른 던전에 웨이포인트가 없습니다.")
+        if self.q_target_on:
+            if not self._loot_rows():
+                return self.tell("이 던전에서 나오는 장비를 아직 읽지 못했습니다. 잠시 뒤 다시 누르세요.")
+            self._fix_target()
+            if not (self.q_target["part"] or self.q_target["main"] or self.q_target["sub"]):
+                return self.tell("찾을 장비의 부위나 옵션을 하나 이상 고르세요.")
+            target = dict(self.q_target, cls=(self.my_class or {}).get("cls_id"))
+        elif not s.repeat_limited:
+            return self.tell("횟수가 무제한이면 다음 던전으로 넘어가지 않습니다. 횟수를 정하세요.")
+        s.queue.append({"dungeon": s.dungeon, "difficulty": s.difficulty, "level": s.master_level,
+                        "route": route.name, "count": s.goal, "target": target, "done": 0, "state": ""})
+
+    def _queue_start(self) -> None:
+        s = self.settings
+        if self.recorder.active:
+            return self.tell("녹화 중입니다. 저장하거나 취소한 뒤 시작하세요.")
+        if not s.queue:
+            return self.tell("예약이 비어 있습니다.")
+        cls = (self.my_class or {}).get("cls_id")
+        for i, e in enumerate(s.queue):
+            t = e.get("target")
+            if t and not e.get("state") and t.get("cls") != cls:
+                return self.tell(f"{i + 1}번 예약은 다른 직업으로 고른 장비입니다. 직업을 바꾸거나 다시 넣으세요.")
+        if all(e.get("state") for e in s.queue):         # everything finished: start over
+            for e in s.queue:
+                e["done"], e["state"] = 0, ""
+        self.q_stop = False
+        self.q_restore = {k: getattr(s, k) for k in ("dungeon", "difficulty", "master_level", "repeat_limited",
+                                                     "repeat_count", "routes")}
+        self._queue_next()
+
+    def _queue_next(self) -> None:
+        """Start the first unfinished entry, or end the queue."""
+        s = self.settings
+        for i, e in enumerate(s.queue):
+            if e.get("state"):
+                continue
+            if e["count"] and e["done"] >= e["count"]:
+                e["state"] = "완료"
+                continue
+            v = routes.variant(e["difficulty"], e["level"])
+            if not routes.run_routes(e["dungeon"], v, self.waypoint_dir) \
+                    or self._index(self.dungeons(), e["dungeon"]) < 0:
+                e["state"] = "건너뜀 (웨이포인트 없음)"
+                continue
+            s.dungeon, s.difficulty, s.master_level = e["dungeon"], e["difficulty"], e["level"]
+            routes.choose(s, e["dungeon"], v, e["route"])
+            s.repeat_limited = bool(e["count"])
+            s.repeat_count = max(1, e["count"] - e["done"])
+            s.loot_target = e.get("target")
+            self._fix_selection()
+            self.q_index, self.q_base = i, e["done"]
+            self.say(f"[예약] {i + 1}/{len(s.queue)} 시작: {self._queue_text(e)}")
+            self._launch()
+            return
+        self._queue_end("예약을 모두 돌았습니다.")
+
+    def _queue_end(self, note: str) -> None:
+        s = self.settings
+        self.q_index = -1
+        s.loot_target = None
+        for k, v in (self.q_restore or {}).items():
+            setattr(s, k, v)
+        self.q_restore = None
+        self._fix_selection()
+        s.save()
+        self.tell(note)
+
+    def _queue_tick(self) -> None:
+        if self.q_index < 0:
+            return
+        e, r = self.settings.queue[self.q_index], self.runner
+        alive = self._runner_alive()
+        done = self.q_base + (r.stats.completed if r is not None else 0)
+        if done != e["done"]:
+            e["done"] = done
+            self.settings.save()
+        if alive:
+            return
+        outcome = getattr(r, "outcome", "")
+        if outcome != "done":
+            self._queue_end("예약을 중지했습니다. 다시 시작하면 이어서 돕니다." if outcome == "stopped"
+                            else f"{self.q_index + 1}번 예약이 실패로 멈췄습니다. 다시 시작하면 이어서 돕니다.")
+            return
+        got = getattr(r, "loot_got", "")
+        e["state"] = "획득: " + got if got else ("못 얻음" if e.get("target") else "완료")
+        self.settings.save()
+        if self.q_stop:
+            self._queue_end("예약을 중지했습니다. 다시 시작하면 이어서 돕니다.")
+        else:
+            self._queue_next()
+
+    def _queue_text(self, e: dict) -> str:
+        d = DUNGEONS.get(e["dungeon"])
+        name = (d.name_kr if d else e["dungeon"]) + " " + routes.variant_label(routes.variant(e["difficulty"], e["level"]))
+        count = f"{e['count']}판" if e["count"] else "나올 때까지"
+        if e.get("target"):
+            return f"{name} · {loot.text(e['target'])} · " + (f"최대 {count}" if e["count"] else count)
+        return f"{name} · {count}"
+
+    def _queue_rows(self) -> List[dict]:
+        s, q, busy = self.settings, self.settings.queue, self.running()
+        rows: List[dict] = []
+        if not busy:
+            d = DUNGEONS.get(s.dungeon)
+            r = routes.chosen(s, s.dungeon, self.run_variant(), self.waypoint_dir)
+            rows.append({"kind": "text", "text": f"넣을 던전: {d.name_kr if d else s.dungeon} "
+                         f"{routes.variant_label(self.run_variant())} · {r.label if r else '웨이포인트 없음'} (실행 탭에서 바꿈)"})
+            rows.append({"id": "goal", "label": "최대 횟수" if self.q_target_on else "횟수", "kind": "stepper",
+                         "editable": True, "suffix": "회" if s.repeat_limited else "",
+                         "text": str(s.repeat_count) if s.repeat_limited else "무제한"})
+            rows.append({"id": "q_when", "label": "끝내기", "kind": "dropdown",
+                         "options": ["횟수를 채우면", "원하는 장비가 나오면"], "index": int(self.q_target_on)})
+            table = self._loot_rows()
+            if self.q_target_on and not table:
+                rows.append({"kind": "text", "text": "이 던전에서 나오는 장비를 읽지 못했습니다 (한 번 다녀오면 읽힙니다)"
+                             if table is not None or not dungeon_ids.get(s.dungeon, s.difficulty)
+                             else "이 던전에서 나오는 장비를 게임에서 읽는 중입니다..."})
+            elif self.q_target_on:
+                self._fix_target()
+                for f, label, names in (("part", "부위", loot.PARTS), ("main", "높은 옵션", loot.OPTIONS),
+                                        ("sub", "낮은 옵션", loot.OPTIONS)):
+                    opts = loot.choices(table, self.q_target, f)
+                    rows.append({"id": "q_" + f, "label": label, "kind": "dropdown",
+                                 "options": [names.get(o, str(o)) if o else loot.ANY for o in opts],
+                                 "index": opts.index(self.q_target[f])})
+            buttons = [{"id": "q_add", "text": "예약에 추가"},
+                       {"id": "q_toggle", "text": "예약 시작", "filled": True,
+                        "enabled": bool(q) and not self.recorder.active}]
+            if any(e["done"] or e["state"] for e in q):
+                buttons.append({"id": "q_reset", "text": "처음부터"})
+            elif q:
+                buttons.append({"id": "q_clear", "text": "모두 지우기"})
+            rows.append({"kind": "buttons", "buttons": buttons})
+        else:
+            rows.append({"id": "q_toggle", "kind": "button", "text": "중지", "filled": True, "stop": True})
+        if not q:
+            rows.append({"kind": "text", "text": "예약이 비어 있습니다. 위에서부터 차례로 돕니다."})
+        for i, e in enumerate(q):
+            now = "도는 중" if i == self.q_index else e["state"]
+            text = f"{i + 1}. {self._queue_text(e)}"
+            if e["done"] or now:
+                text += f" · {e['done']}판 함" + (f" · {now}" if now else "")
+            rows.append({"kind": "entry", "text": text, "buttons": [] if busy else [
+                {"id": f"q_up:{i}", "text": "▲", "enabled": i > 0},
+                {"id": f"q_dn:{i}", "text": "▼", "enabled": i < len(q) - 1},
+                {"id": f"q_del:{i}", "text": "삭제"}]})
+        return rows
+
+    def stop(self) -> None:
+        self.q_stop = True
+        if self._runner_alive():
             self.runner.stop()
             self.tell("중지 요청을 보냈습니다. 진행 중인 동작이 끝나면 멈춥니다.")
         if self.member_running():
@@ -830,7 +1065,7 @@ class PanelApp:
 
     def shutdown(self) -> None:
         """봇 프로그램이 끝날 때: 돌던 것을 멈추기만 한다 (스위치 설정은 그대로 둔다)."""
-        if self.running():
+        if self._runner_alive():
             self.runner.stop()
         if self.member_running():
             self.member.stop()
@@ -838,6 +1073,7 @@ class PanelApp:
     def tick(self, pos: Optional[Position]) -> None:
         """주기적으로 부른다. 녹화 중이면 걸어간 만큼 점을 찍는다."""
         self.pos = pos
+        self._queue_tick()
         # 받기 창 목록은 알아서 불러 둔다 (창을 열 때마다 다시). 실패하면 창의 [새로고침]으로.
         if self.dl_all is None and not self.dl_tried and not (self.dl_job is not None and self.dl_job.busy):
             self.dl_tried = True
@@ -888,6 +1124,7 @@ class PanelApp:
                 "log": [],
                 "window": self._dl_window(),
                 "window2": self._shop_popup(),
+                "window3": self._notes_window(),
             }
 
         return {
@@ -897,12 +1134,14 @@ class PanelApp:
             "lines": lines,
             "tabs": self._with_version([
                 {"name": "실행", "rows": self._run_rows(busy)},
+                {"name": "예약", "rows": self._queue_rows()},
                 {"name": "녹화", "rows": self._record_rows(busy)},
                 {"name": "내 웨이포인트", "rows": self._share_rows()},
             ]),
             "log": [],
             "window": self._dl_window(),
             "window2": self._shop_popup(),
+            "window3": self._notes_window(),
         }
 
     def _member_rows(self) -> List[dict]:
@@ -942,14 +1181,10 @@ class PanelApp:
                          "text": "웨이포인트가 없습니다 (저장소에서 받거나 '녹화' 탭에서 녹화)"})
             rows.append({"id": "win_open", "kind": "button", "text": "웨이포인트 저장소 열기"})
         if have and s.difficulty == "Master":
-            levels = self._levels(s.dungeon)
-            # 1인/2인으로 못 들어가는 단계는 3~5인 파티여야 들어간다. 고를 때 보이게 적어 둔다.
             rows.append({"id": "master", "label": "단계", "kind": "dropdown", "enabled": idle,
-                         "options": [f"{lv}단계" + ("" if lv in SOLO_MASTER_LEVELS else " (3~5인)")
-                                     + self._level_note(s.dungeon, lv)
-                                     for lv in levels],
-                         "index": levels.index(s.master_level)
-                         if s.master_level in levels else -1})
+                         "options": [f"{lv}단계" for lv in MASTER_LEVELS],
+                         "index": MASTER_LEVELS.index(s.master_level)
+                         if s.master_level in MASTER_LEVELS else -1})
         if have:
             # 한 던전·난이도에 경로가 여러 개면 여기서 고른다 (내 녹화, 받은 경로, 이전 녹화)
             items = routes.run_routes(s.dungeon, self.run_variant(), self.waypoint_dir)
@@ -1047,6 +1282,7 @@ class PanelApp:
                     picks.remove(it["name"])
                 else:
                     picks.append(it["name"])
+                    s.shop_bought = {k: v for k, v in s.shop_bought.items() if k != it["name"]}
                 s.shop_items = picks
             else:
                 names = [x["name"] for x in items]
@@ -1055,6 +1291,26 @@ class PanelApp:
                     return True
                 names[i], names[j] = names[j], names[i]
                 s.shop_order = names
+            s.save()
+            self.shop_note = ""
+            return True
+        if event_id.startswith("shopcnt:"):
+            # how many of an unlimited item to buy in total (at least 1)
+            try:
+                name = self._shop_items()[int(event_id.split(":", 1)[1])]["name"]
+            except (ValueError, IndexError):
+                return True
+            now = shop.buy_count(s.shop_counts, name)
+            if value.startswith("="):
+                typed = value[1:].strip().replace("개", "").strip()
+                if typed.isdecimal():
+                    now = int(typed)
+                else:
+                    self.shop_note = f"개수는 숫자로 적어주세요 ('{typed[:20]}' 은 알 수 없습니다)"
+                    return True
+            else:
+                now += 1 if value.startswith("+") else -1
+            s.shop_counts = dict(s.shop_counts, **{name: max(1, min(SEAL_CAP, now))})
             s.save()
             self.shop_note = ""
             return True
@@ -1073,6 +1329,8 @@ class PanelApp:
                 s.shop_items = list(p["items"])
                 if p.get("order"):
                     s.shop_order = list(p["order"])
+                s.shop_counts = dict(p.get("counts") or {})
+                s.shop_bought = {}
                 self.shop_note = f"'{p['name']}' 을 불러왔습니다"
             s.save()
             return True
@@ -1080,9 +1338,10 @@ class PanelApp:
             p = presets[s.shop_preset]
             p["items"] = self._shop_picks()
             p["order"] = [x["name"] for x in self._shop_items()] or list(s.shop_order)
+            p["counts"] = dict(s.shop_counts)
             s.shop_items = list(p["items"])
             s.save()
-            self.shop_note = f"'{p['name']}' 에 저장했습니다 ({len(p['items'])}개, 순서 포함)"
+            self.shop_note = f"'{p['name']}' 에 저장했습니다 (상품 {len(p['items'])}개, 순서·개수 포함)"
             return True
         if event_id == "shop_preset_name":
             name = value.strip()[:20]
@@ -1102,6 +1361,7 @@ class PanelApp:
             head = f"공명 인장 {self.seals}/{SEAL_CAP} · " + head
         lines.append(self.shop_note or head)
         lines.append("위에 있을수록 먼저 삽니다. 한정 상품을 먼저 사고, 남은 인장은 체크한 무제한 상품에 씁니다.")
+        lines.append("무제한 상품은 정한 개수를 다 사면 넘어갑니다. 체크를 껐다 켜면 처음부터 다시 삽니다.")
         rows: List[dict] = []
         items = self._shop_items()
         if self.shop_list is None:
@@ -1109,7 +1369,7 @@ class PanelApp:
         elif not items:
             rows.append({"kind": "text", "text": "인장으로 살 수 있는 상품을 찾지 못했습니다"})
         else:
-            todo = shop.plan_picks(items, SEAL_CAP, self._shop_picks(), s.shop_order)
+            todo = shop.plan_picks(items, SEAL_CAP, self._shop_picks(), s.shop_order, s.shop_counts, s.shop_bought)
             lines.append(f"{SEAL_CAP}개라면: " + (", ".join(f"{shop.short_name(t['name'])} {t['num']}개" for t in todo)
                                                   or "살 것 없음"))
             picks = set(self._shop_picks())
@@ -1126,10 +1386,16 @@ class PanelApp:
                              "buttons": [{"id": f"shopup:{i}", "text": "▲", "enabled": i > 0},
                                          {"id": f"shopdn:{i}", "text": "▼", "enabled": i < len(items) - 1},
                                          {"id": f"shopchk:{i}", "text": "■ 삼" if on else "□ 안 삼", "filled": on}]})
+                if on and shop.unlimited(it):
+                    n = int(s.shop_bought.get(it["name"], 0) or 0)
+                    done = "" if not n else (f"{n}개 삼" if shop.left_to_buy(s.shop_counts, s.shop_bought, it["name"])
+                                             else "다 삼")
+                    rows.append({"id": f"shopcnt:{i}", "label": "└ 살 개수", "kind": "stepper", "editable": True,
+                                 "text": str(shop.buy_count(s.shop_counts, it["name"])), "suffix": f"개 ({done})" if done else "개"})
         rows.append({"id": "shop_preset", "label": "프리셋", "kind": "dropdown",
                      "options": [p.get("name") or f"프리셋 {i + 1}" for i, p in enumerate(presets)],
                      "index": s.shop_preset})
-        rows.append({"kind": "buttons", "buttons": [{"id": "shop_preset_save", "text": "지금 체크·순서를 이 프리셋에 저장"}]})
+        rows.append({"kind": "buttons", "buttons": [{"id": "shop_preset_save", "text": "지금 체크·순서·개수를 이 프리셋에 저장"}]})
         rows.append({"id": "shop_preset_name", "label": "이름 바꾸기", "kind": "input",
                      "text": presets[s.shop_preset].get("name") or ""})
         return {"title": "구매 목록", "lines": lines, "rows": rows}

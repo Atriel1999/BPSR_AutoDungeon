@@ -16,7 +16,7 @@
 -- 그래서 "시작만 시키고 바로 돌아온다". 됐는지는 봇이 게임 상태로 확인한다.
 
 local A = {}
-A.version = 37
+A.version = 38
 
 local function vm(name) return package.loaded["ui.view_model." .. name] end
 
@@ -947,5 +947,129 @@ function A.revive_self()
 end
 
 -- 지금 열려 있는 화면 이름들 (줄바꿈으로 구분).
+
+-- Equipment options. An item's advanceAttr holds two EquipAttrLibTable row ids: one from the item's main lib
+-- (AdvancedAttrLibId[2], the higher option) and one from its sub lib ([3], the lower one). Checked 2026-12-23.
+-- A "fixed" lib gives one option only: that is what [극] items use.
+-- Options are returned as FightAttr id / 10 (1111 crit, 1112 haste, 1113 luck, 1114 mastery, 1115 versatility).
+local function equip_libs()
+  local c = rawget(_G, "__bb_eqlib")
+  if c ~= nil then return c end
+  c = { row = {}, lib = {} }
+  for _, r in pairs(Z.TableMgr.GetTable("EquipAttrLibTableMgr").GetDatas()) do
+    local id = r.AttrLibId
+    local major = math.floor(id / 1000000)
+    if major == 2 or major == 3 then
+      local e = r.AttrEffect[1]
+      local attr = e and math.floor(e[2] / 10) or 0
+      c.row[r.Id] = { id, attr }
+      local l = c.lib[id] or { opts = {}, attrs = {}, n = 0 }
+      c.lib[id] = l
+      if not l.attrs[attr] then l.attrs[attr] = true; l.n = l.n + 1 end
+      for _, p in pairs(r.AllowPart) do
+        l.opts[p] = l.opts[p] or {}
+        l.opts[p][attr] = true
+      end
+    end
+  end
+  rawset(_G, "__bb_eqlib", c)
+  return c
+end
+
+-- Every equipment in the bag: "uuid|part|best|main|sub|name" lines (best 1 = [극]; options 0 = none).
+function A.bag_equips()
+  local c = equip_libs()
+  local ET, IT = Z.TableMgr.GetTable("EquipTableMgr"), Z.TableMgr.GetTable("ItemTableMgr")
+  local out = {}
+  for uuid, it in pairs(Z.ContainerMgr.CharSerialize.itemPackage.packages[2].items) do
+    local r = ET.GetRow(it.configId, true)
+    if r ~= nil then
+      local lib = r.AdvancedAttrLibId
+      local main, sub = 0, 0
+      if lib[1] == 1 then
+        for k in pairs(it.equipAttr.advanceAttr) do
+          local a = c.row[k]
+          if a and a[1] == lib[2] then main = a[2] elseif a and a[1] == lib[3] then sub = a[2] end
+        end
+      end
+      local l = c.lib[lib[2] or 0]
+      local best = lib[1] == 1 and l and l.n == 1 and 1 or 0
+      out[#out + 1] = table.concat({ tostring(uuid), r.EquipPart, best, main, sub,
+        (tostring(IT.GetRow(it.configId, true).Name):gsub("[|\n]", " ")) }, "|")
+    end
+  end
+  return table.concat(out, "\n")
+end
+
+-- Reward rows grouped by id. The tables are big, so they are walked once per game session and kept.
+local function award_index()
+  local c = rawget(_G, "__bb_awidx")
+  if c ~= nil then return c end
+  c = { pack = {}, award = {} }
+  for _, r in pairs(Z.TableMgr.GetTable("AwardPackageTableMgr").GetDatas()) do
+    local l = c.pack[r.PackID]
+    if l == nil then l = {}; c.pack[r.PackID] = l end
+    l[#l + 1] = r
+  end
+  for _, r in pairs(Z.TableMgr.GetTable("AwardTableMgr").GetDatas()) do
+    local l = c.award[r.AwardID]
+    if l == nil then l = {}; c.award[r.AwardID] = l end
+    l[#l + 1] = r
+  end
+  rawset(_G, "__bb_awidx", c)
+  return c
+end
+
+-- What equipment clearing this dungeon can give to my current class: "class" line, then "part|best|main|sub" lines.
+-- master: master level (each level has its own reward row), 0 for the other difficulties.
+function A.dungeon_loot(dungeonId, master)
+  local pass
+  if master > 0 then
+    local r = Z.TableMgr.GetTable("MasterChallengeDungeonTableMgr").GetRow(dungeonId * 100 + master, true)
+    pass = r and r.PassAward
+  end
+  if pass == nil then
+    local r = Z.TableMgr.GetTable("DungeonsTableMgr").GetRow(dungeonId, true)
+    pass = r and r.PassAward
+  end
+  if pass == nil then return "" end
+  local cls = Z.VMMgr.GetVM("profession"):GetCurProfession()
+  local idx, done, awards = award_index(), {}, {}
+  local function pack(id, depth)
+    if done[id] or depth > 3 then return end
+    done[id] = true
+    for _, r in ipairs(idx.pack[id] or {}) do
+      for _, c in pairs(r.PackContent) do awards[c[1]] = true end
+      -- packages can be replaced by others (season day conditions)
+      for _, q in pairs(r.LevelUpPackage or {}) do if type(q) == "number" then pack(q, depth + 1) end end
+    end
+  end
+  for _, p in pairs(pass) do pack(p, 1) end
+  local libs, ET = equip_libs(), Z.TableMgr.GetTable("EquipTableMgr")
+  local seen, out = {}, { tostring(cls) }
+  for id in pairs(awards) do
+    for _, w in ipairs(idx.award[id] or {}) do
+      for _, g in pairs(w.GroupContent) do
+        local e = ET.GetRow(g[1], true)
+        local mine = false
+        if e ~= nil then for _, p in pairs(e.EquipProfession) do if p == cls then mine = true end end end
+        local lib = mine and e.AdvancedAttrLibId or {}
+        if lib[1] == 1 and libs.lib[lib[2]] and libs.lib[lib[3]] then
+          local a, b = libs.lib[lib[2]], libs.lib[lib[3]]
+          for m in pairs(a.opts[e.EquipPart] or {}) do
+            for s in pairs(b.opts[e.EquipPart] or {}) do
+              if m ~= s then
+                local line = table.concat({ e.EquipPart, a.n == 1 and 1 or 0, m, s }, "|")
+                if not seen[line] then seen[line] = true; out[#out + 1] = line end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+  return table.concat(out, "\n")
+end
+
 rawset(_G, "__bb_act", A)
 return "actions v" .. A.version

@@ -134,8 +134,7 @@ class MemberLoop(threading.Thread):
             pass
         self.on_status("상점 확인")
         try:
-            shop.spend_seals(b, self.on_log, self.stopped, picks=self.settings.shop_items,
-                              order=self.settings.shop_order)
+            shop.spend_seals(b, self.on_log, self.stopped, self.settings)
         except Exception as e:          # 상점 때문에 입장을 못 받는 일은 없게 한다
             self.on_log(f"[상점] 건너뜁니다: {e}")
 
@@ -300,6 +299,7 @@ class MemberLoop(threading.Thread):
             self.settings, dungeon=file_id, season=dungeon.season if dungeon else self.settings.season,
             difficulty=difficulty, master_level=None, route_level=level, repeat_limited=True, repeat_count=1,
             auto_enter=True, party_role="member", cheerup_treat=False,
+            loot_target=None, queue=[],
             seal_shop=False)                        # 상점은 마을로 나온 뒤 이 루프가 들른다
         one.save = lambda *a, **k: None         # 임시 설정이 settings.json 을 덮어쓰지 않게
 
