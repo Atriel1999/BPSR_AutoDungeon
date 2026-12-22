@@ -1278,29 +1278,22 @@ class PanelApp:
             self.shop_note = ""
             return True
         if event_id.startswith("shopcnt:"):
-            # how many of an unlimited item to buy each time the seals are spent (0 / blank = all that is left)
+            # how many of an unlimited item to buy each time the seals are spent (at least 1)
             try:
                 name = self._shop_items()[int(event_id.split(":", 1)[1])]["name"]
             except (ValueError, IndexError):
                 return True
-            now = int(s.shop_counts.get(name, 0) or 0)
+            now = shop.buy_count(s.shop_counts, name)
             if value.startswith("="):
                 typed = value[1:].strip().replace("개", "").strip()
-                if typed in ("", "남는 만큼"):
-                    now = 0
-                elif typed.isdecimal():
+                if typed.isdecimal():
                     now = int(typed)
                 else:
                     self.shop_note = f"개수는 숫자로 적어주세요 ('{typed[:20]}' 은 알 수 없습니다)"
                     return True
             else:
                 now += 1 if value.startswith("+") else -1
-            now = max(0, min(SEAL_CAP, now))
-            counts = dict(s.shop_counts)
-            counts.pop(name, None)
-            if now:
-                counts[name] = now
-            s.shop_counts = counts
+            s.shop_counts = dict(s.shop_counts, **{name: max(1, min(SEAL_CAP, now))})
             s.save()
             self.shop_note = ""
             return True
@@ -1375,9 +1368,8 @@ class PanelApp:
                                          {"id": f"shopdn:{i}", "text": "▼", "enabled": i < len(items) - 1},
                                          {"id": f"shopchk:{i}", "text": "■ 삼" if on else "□ 안 삼", "filled": on}]})
                 if on and shop.unlimited(it):
-                    n = int(s.shop_counts.get(it["name"], 0) or 0)
                     rows.append({"id": f"shopcnt:{i}", "label": "└ 살 개수", "kind": "stepper", "editable": True,
-                                 "text": str(n) if n else "남는 만큼", "suffix": "개 (한 번에)" if n else ""})
+                                 "text": str(shop.buy_count(s.shop_counts, it["name"])), "suffix": "개 (한 번에)"})
         rows.append({"id": "shop_preset", "label": "프리셋", "kind": "dropdown",
                      "options": [p.get("name") or f"프리셋 {i + 1}" for i, p in enumerate(presets)],
                      "index": s.shop_preset})

@@ -42,6 +42,11 @@ def unlimited(it: dict) -> bool:
     return it.get("can", 0) < 0
 
 
+def buy_count(counts: Optional[dict], name: str) -> int:
+    """How many of an unlimited item to buy each time the seals are spent (1 unless set in the window)."""
+    return max(1, int((counts or {}).get(name, 1) or 1))
+
+
 def short_name(name: str) -> str:
     """체크 칸에 들어가게 줄인 상품 이름."""
     return (name.replace("빛을 되짚는 기원・", "").replace("빛을 되짚는 ", "")
@@ -97,7 +102,7 @@ def picked(items: List[dict], picks: Optional[List[str]], order: Optional[List[s
 def plan_picks(items: List[dict], have: int, picks: Optional[List[str]],
                order: Optional[List[str]] = None, counts: Optional[dict] = None) -> List[dict]:
     """체크한 것 중 (우선순위 순서로): 제한 있는 상품을 먼저 살 수 있는 만큼, 남은 인장은 무제한 상품에.
-    무제한이 없으면 남긴다. counts 에 개수를 정해 둔 무제한 상품은 한 번에 그만큼만 사고 다음 상품으로 넘어간다."""
+    무제한이 없으면 남긴다. 무제한 상품은 한 번에 정한 개수(counts, 기본 1개)만 사고 다음 상품으로 넘어간다."""
     chosen = picked(items, picks, order)
     out = []
     left = have
@@ -112,9 +117,7 @@ def plan_picks(items: List[dict], have: int, picks: Optional[List[str]],
         if not unlimited(it) or it["cost"] <= 0:
             continue
         n = left // it["cost"]
-        cap = int((counts or {}).get(it["name"], 0) or 0)
-        if cap > 0:
-            n = min(n, cap)
+        n = min(n, buy_count(counts, it["name"]))
         if n > 0:
             out.append(dict(it, num=n))
             left -= n * it["cost"]
