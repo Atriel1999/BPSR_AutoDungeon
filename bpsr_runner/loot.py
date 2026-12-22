@@ -46,7 +46,7 @@ def text(target: Optional[dict]) -> str:
         opt = f"{sub} 낮음"
     else:
         opt = "아무 옵션"
-    return ("[극] " if target.get("best") else "") + PARTS.get(target.get("part"), "아무 부위") + " " + opt
+    return PARTS.get(target.get("part"), "아무 부위") + " " + opt
 
 
 def item_text(item: dict) -> str:

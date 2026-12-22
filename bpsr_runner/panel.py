@@ -110,7 +110,7 @@ class PanelApp:
         # --- dungeon queue (reserve tab) ---
         self.loot_table = {}                     # {(dungeon id, master level, class): [(part, best, main, sub)]}
         self.q_target_on = False
-        self.q_target = {"part": 0, "main": 0, "sub": 0, "best": True}
+        self.q_target = {"part": 0, "main": 0, "sub": 0, "best": True}     # only [극] items count (user)
         self.q_index = -1                        # entry running now, -1 = the queue is not running
         self.q_base = 0                          # clears the entry already had when this run of it started
         self.q_stop = False                      # stop was pressed: do not go on to the next entry
@@ -853,8 +853,6 @@ class PanelApp:
         self.notice = ""
         if event_id == "q_when":
             self.q_target_on = value == "1"
-        elif event_id == "q_best":
-            self.q_target["best"] = value == "1"
         elif event_id in ("q_part", "q_main", "q_sub"):
             f = event_id[2:]
             opts = loot.choices(self._loot_rows() or [], self.q_target, f)
@@ -1016,7 +1014,6 @@ class PanelApp:
                     rows.append({"id": "q_" + f, "label": label, "kind": "dropdown",
                                  "options": [names.get(o, str(o)) if o else loot.ANY for o in opts],
                                  "index": opts.index(self.q_target[f])})
-                rows.append({"id": "q_best", "kind": "toggle", "text": "[극] 장비만", "on": self.q_target["best"]})
             buttons = [{"id": "q_add", "text": "예약에 추가"},
                        {"id": "q_toggle", "text": "예약 시작", "filled": True,
                         "enabled": bool(q) and not self.recorder.active}]
