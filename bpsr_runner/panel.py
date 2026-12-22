@@ -45,7 +45,8 @@ DIFFICULTIES_S4 = ("Hard", "Master")                    # 시즌 4 부터: 노�
 DIFFICULTY_LABEL = {"Normal": "노멀", "Hard": "하드", "Master": "마스터"}
 MASTER_LEVELS = ("1", "6")                               # 시즌 3 까지 보여주던 단계 (1인/2인이 열리는 곳)
 MASTER_LEVELS_S4 = tuple(str(i) for i in range(1, 21))   # 시즌 4: 마스터 1~20
-SOLO_MASTER_LEVELS = ("1", "6")                          # 1인/2인으로 들어갈 수 있는 단계. 나머지는 3~5인
+SOLO_MASTER_LEVELS = ("1", "6")
+ROUTE_MASTER_LEVELS = ("1", "6")                         # 웨이포인트 파일을 따로 두는 단계 (녹화·저장소)                          # 1인/2인으로 들어갈 수 있는 단계. 나머지는 3~5인
 # 서약 고르기 칸의 선택지. 빈 값 = 고르지 않음.
 OATH_CHOICES = ("",) + oath.OATHS
 
@@ -209,7 +210,8 @@ class PanelApp:
         out = []
         for d in self._diffs(file_id):
             if d == "Master":
-                out += [routes.variant("Master", lv) for lv in self._levels(file_id)]
+                # 파밍은 마스터 1·6 에서만 한다 (사용자) - 파일은 이 둘만. 다른 단계는 마스터 1 파일로 돈다.
+                out += [routes.variant("Master", lv) for lv in ROUTE_MASTER_LEVELS]
             else:
                 out.append(d)
         return out
@@ -218,7 +220,7 @@ class PanelApp:
         """이 난이도의 웨이포인트가 하나라도 있는가 (마스터는 어느 단계든)."""
         if difficulty != "Master":
             return self.has_route(file_id, difficulty)
-        return any(self.has_route(file_id, routes.variant("Master", lv)) for lv in self._levels(file_id))
+        return any(self.has_route(file_id, routes.variant("Master", lv)) for lv in ROUTE_MASTER_LEVELS)
 
     def _level_note(self, file_id: str, lv: str) -> str:
         """단계 목록 옆 글자: 그 단계 파일이 있는지 (없으면 마스터 1 파일로 시험할 수 있는지)."""
