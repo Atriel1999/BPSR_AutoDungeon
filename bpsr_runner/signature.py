@@ -1,7 +1,7 @@
 """Check the signature of a downloaded update (ECDSA P-256 / SHA-256).
 
 The bundled python has no crypto package, so the check is done here with plain integers.
-Only verifying: nothing secret is involved. The matching private key stays on the maintainer's PC
+Only verifying: nothing secret is involved. The matching private keys stay on the maintainers' PCs
 (tools/sign signs a release file and writes the .sig next to it).
 
 .sig file = 4 lines: MAGIC / version / sha256 hex of the file / base64 of r||s over "MAGIC\\nversion\\nhash".
@@ -12,8 +12,13 @@ import hashlib
 from typing import Optional, Tuple
 
 MAGIC = "BPSR-AUTODUNGEON-UPDATE"
-PUB_X = int("053c624cdc6f23395073581be4ee20a71308bfc72eb9a6463b96311354853db0", 16)
-PUB_Y = int("9da1030396d873af7c22dffeef55145633262a11c656f40d39b7e14a23262bf8", 16)
+# An update signed with either key is accepted (the second one since 0.2.4).
+PUBLIC_KEYS = (
+    (int("053c624cdc6f23395073581be4ee20a71308bfc72eb9a6463b96311354853db0", 16),       # shared with the toolkit
+     int("9da1030396d873af7c22dffeef55145633262a11c656f40d39b7e14a23262bf8", 16)),
+    (int("567a9c390a09255e43e8819470e5aea0bb28ac40e7364d041cac2f87107dce1b", 16),       # AutoDungeon only
+     int("71c3abbf6440084e0c82d9e73622c02cff7f6a293a974954ae73623f258dc2d3", 16)),
+)
 
 # NIST P-256
 _P = 0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff
@@ -51,6 +56,7 @@ def _mul(k, pt):
 
 
 def verify_message(msg: bytes, sig: bytes) -> bool:
+    """True when the signature was made with one of PUBLIC_KEYS."""
     if len(sig) != 64:
         return False
     r = int.from_bytes(sig[:32], "big")
@@ -59,8 +65,12 @@ def verify_message(msg: bytes, sig: bytes) -> bool:
         return False
     e = int.from_bytes(hashlib.sha256(msg).digest(), "big")
     w = pow(s, -1, _N)
-    pt = _add(_mul(e * w % _N, _G), _mul(r * w % _N, (PUB_X, PUB_Y)))
-    return pt is not None and pt[0] % _N == r
+    base = _mul(e * w % _N, _G)
+    for pub in PUBLIC_KEYS:
+        pt = _add(base, _mul(r * w % _N, pub))
+        if pt is not None and pt[0] % _N == r:
+            return True
+    return False
 
 
 def check(data: bytes, sig_text: str) -> Tuple[bool, Optional[str], str]:
