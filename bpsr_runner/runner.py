@@ -701,7 +701,7 @@ class BotRunner(threading.Thread):
         self._status("상점 확인")
         try:
             shop.spend_seals(b, self._log, self.stopped, picks=self.settings.shop_items,
-                              order=self.settings.shop_order)
+                              order=self.settings.shop_order, counts=self.settings.shop_counts)
         except Exception as e:          # 상점 때문에 던전을 못 도는 일은 없게 한다
             self._log(f"[상점] 건너뜁니다: {e}")
 

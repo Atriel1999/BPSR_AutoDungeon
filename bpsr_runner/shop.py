@@ -95,9 +95,9 @@ def picked(items: List[dict], picks: Optional[List[str]], order: Optional[List[s
 
 
 def plan_picks(items: List[dict], have: int, picks: Optional[List[str]],
-               order: Optional[List[str]] = None) -> List[dict]:
+               order: Optional[List[str]] = None, counts: Optional[dict] = None) -> List[dict]:
     """체크한 것 중 (우선순위 순서로): 제한 있는 상품을 먼저 살 수 있는 만큼, 남은 인장은 무제한 상품에.
-    무제한이 없으면 남긴다."""
+    무제한이 없으면 남긴다. counts 에 개수를 정해 둔 무제한 상품은 한 번에 그만큼만 사고 다음 상품으로 넘어간다."""
     chosen = picked(items, picks, order)
     out = []
     left = have
@@ -112,6 +112,9 @@ def plan_picks(items: List[dict], have: int, picks: Optional[List[str]],
         if not unlimited(it) or it["cost"] <= 0:
             continue
         n = left // it["cost"]
+        cap = int((counts or {}).get(it["name"], 0) or 0)
+        if cap > 0:
+            n = min(n, cap)
         if n > 0:
             out.append(dict(it, num=n))
             left -= n * it["cost"]
@@ -132,7 +135,7 @@ def fetch_items(bridge, stopped: Callable[[], bool] = lambda: False, wait: float
 
 def spend_seals(bridge, log: Callable[[str], None], stopped: Callable[[], bool],
                 threshold: int = SEAL_CAP, picks: Optional[List[str]] = None,
-                order: Optional[List[str]] = None) -> Optional[int]:
+                order: Optional[List[str]] = None, counts: Optional[dict] = None) -> Optional[int]:
     """인장이 threshold 이상이면 체크한 상품을 산다 (plan_picks). 산 뒤 남은 인장 수 (안 샀으면 None)."""
     try:
         have = bridge.item_count(SEAL_ITEM)
@@ -152,7 +155,7 @@ def spend_seals(bridge, log: Callable[[str], None], stopped: Callable[[], bool],
     if not items:
         log("[상점] 인장으로 살 수 있는 상품을 못 찾았습니다")
         return None
-    todo = plan_picks(items, have, picks, order)
+    todo = plan_picks(items, have, picks, order, counts)
     if not todo:
         chosen = picked(items, picks, order)
         if not chosen:

@@ -32,6 +32,7 @@ GUILD_KEY = "bpsr-guild-routes-1"
 TIMEOUT = 15
 MAX_UPLOAD = 600 * 1024
 MAX_TITLE = 20
+ROUTE_MASTER_LEVELS = ("1", "6")     # master levels that are farmed; each has its own route files
 
 
 class RouteFile(NamedTuple):
@@ -172,17 +173,20 @@ def has_route(file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> bool:
 
 
 def run_routes(file_id: str, difficulty: str, base: str = WAYPOINT_DIR) -> List[RouteFile]:
-    """실행할 때 고를 수 있는 경로: 그 단계의 것 + (마스터 2단계 이상이면) 마스터 1 파일도 시험 삼아.
-    마스터 1 파일로 돈 판은 클리어 기록을 올리지 않는다 (runner, borrowed 참고)."""
+    """Routes selectable for a run: this level's own files first, then the other master level's files,
+    labelled with the level they were made for. Runs on a borrowed file are not reported (see borrowed)."""
     out = local_routes(file_id, difficulty, base)
-    if difficulty.startswith("Master") and difficulty != "Master":
-        for r in local_routes(file_id, "Master", base):
-            out.append(RouteFile(r.name, r.kind, "마스터 1 파일 · " + r.label, r.shared_id, r.recorder))
+    if difficulty.startswith("Master"):
+        for lv in ROUTE_MASTER_LEVELS:
+            other = variant("Master", lv)
+            if other != difficulty:
+                out += [r._replace(label=f"[{variant_label(other)} 파일] {r.label}")
+                        for r in local_routes(file_id, other, base)]
     return out
 
 
 def borrowed(path: str, file_id: str, difficulty: str) -> bool:
-    """이 경로 파일이 다른 단계의 것인가 (마스터 6 에서 마스터 1 파일을 쓰는 경우)."""
+    """이 경로 파일이 다른 단계의 것인가 (마스터 6 에서 마스터 1 파일을 쓰거나 그 반대)."""
     name = os.path.basename(path)
     key = key_of(file_id, difficulty)
     return not (name == key + ".json" or name.startswith(key + "@") or name.startswith(key + "."))

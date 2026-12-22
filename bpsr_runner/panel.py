@@ -43,10 +43,7 @@ from .shop import SEAL_CAP
 DIFFICULTIES = ("Normal", "Master")                     # 시즌 3 까지 (하드는 쓸 일이 없어 뺐다)
 DIFFICULTIES_S4 = ("Hard", "Master")                    # 시즌 4 부터: 노멀이 없어지고 하드로 합쳐졌다
 DIFFICULTY_LABEL = {"Normal": "노멀", "Hard": "하드", "Master": "마스터"}
-MASTER_LEVELS = ("1", "6")                               # 시즌 3 까지 보여주던 단계 (1인/2인이 열리는 곳)
-MASTER_LEVELS_S4 = tuple(str(i) for i in range(1, 21))   # 시즌 4: 마스터 1~20
-SOLO_MASTER_LEVELS = ("1", "6")
-ROUTE_MASTER_LEVELS = ("1", "6")                         # 웨이포인트 파일을 따로 두는 단계 (녹화·저장소)                          # 1인/2인으로 들어갈 수 있는 단계. 나머지는 3~5인
+MASTER_LEVELS = routes.ROUTE_MASTER_LEVELS               # only 1 and 6 are farmed (user), in every season
 # 서약 고르기 칸의 선택지. 빈 값 = 고르지 않음.
 OATH_CHOICES = ("",) + oath.OATHS
 
@@ -60,10 +57,6 @@ def _season_no(season) -> int:
 
 def difficulties_of(season) -> tuple:
     return DIFFICULTIES_S4 if _season_no(season) >= 4 else DIFFICULTIES
-
-
-def master_levels_of(season) -> tuple:
-    return MASTER_LEVELS_S4 if _season_no(season) >= 4 else MASTER_LEVELS
 
 
 class PanelApp:
@@ -202,18 +195,12 @@ class PanelApp:
         d = DUNGEONS.get(file_id)
         return difficulties_of(d.season if d else self.season)
 
-    def _levels(self, file_id: str) -> tuple:
-        """그 던전의 시즌에서 고를 수 있는 마스터 단계."""
-        d = DUNGEONS.get(file_id)
-        return master_levels_of(d.season if d else self.season)
-
     def _variants(self, file_id: str) -> List[str]:
         """파일·저장소 단위: 마스터는 단계마다 (Hard, Master(=1), Master2 … ). routes.variant 참고."""
         out = []
         for d in self._diffs(file_id):
             if d == "Master":
-                # 파밍은 마스터 1·6 에서만 한다 (사용자) - 파일은 이 둘만. 다른 단계는 마스터 1 파일로 돈다.
-                out += [routes.variant("Master", lv) for lv in ROUTE_MASTER_LEVELS]
+                out += [routes.variant("Master", lv) for lv in MASTER_LEVELS]
             else:
                 out.append(d)
         return out
@@ -222,15 +209,7 @@ class PanelApp:
         """이 난이도의 웨이포인트가 하나라도 있는가 (마스터는 어느 단계든)."""
         if difficulty != "Master":
             return self.has_route(file_id, difficulty)
-        return any(self.has_route(file_id, routes.variant("Master", lv)) for lv in ROUTE_MASTER_LEVELS)
-
-    def _level_note(self, file_id: str, lv: str) -> str:
-        """단계 목록 옆 글자: 그 단계 파일이 있는지 (없으면 마스터 1 파일로 시험할 수 있는지)."""
-        if self.has_route(file_id, routes.variant("Master", lv)):
-            return ""
-        if lv != "1" and self.has_route(file_id, "Master"):
-            return " · 마스터 1 파일로"
-        return " · 웨이포인트 없음"
+        return any(self.has_route(file_id, routes.variant("Master", lv)) for lv in MASTER_LEVELS)
 
     def run_variant(self) -> str:
         s = self.settings
@@ -267,7 +246,7 @@ class PanelApp:
         elif not have and s.difficulty not in diffs:
             s.difficulty = diffs[0]
         if s.difficulty == "Master":
-            levels = self._levels(s.dungeon)
+            levels = MASTER_LEVELS
             if s.master_level not in levels:
                 have_lv = [lv for lv in levels if self.has_route(s.dungeon, routes.variant("Master", lv))]
                 s.master_level = (have_lv or levels)[0]
@@ -358,10 +337,9 @@ class PanelApp:
                 if i is not None:
                     s.difficulty = have[i]
             elif event_id == "master":
-                levels = self._levels(s.dungeon)
-                i = index(len(levels))
+                i = index(len(MASTER_LEVELS))
                 if i is not None:
-                    s.master_level = levels[i]
+                    s.master_level = MASTER_LEVELS[i]
             elif event_id == "route":
                 items = routes.run_routes(s.dungeon, self.run_variant(), self.waypoint_dir)
                 i = index(len(items))
@@ -942,14 +920,10 @@ class PanelApp:
                          "text": "웨이포인트가 없습니다 (저장소에서 받거나 '녹화' 탭에서 녹화)"})
             rows.append({"id": "win_open", "kind": "button", "text": "웨이포인트 저장소 열기"})
         if have and s.difficulty == "Master":
-            levels = self._levels(s.dungeon)
-            # 1인/2인으로 못 들어가는 단계는 3~5인 파티여야 들어간다. 고를 때 보이게 적어 둔다.
             rows.append({"id": "master", "label": "단계", "kind": "dropdown", "enabled": idle,
-                         "options": [f"{lv}단계" + ("" if lv in SOLO_MASTER_LEVELS else " (3~5인)")
-                                     + self._level_note(s.dungeon, lv)
-                                     for lv in levels],
-                         "index": levels.index(s.master_level)
-                         if s.master_level in levels else -1})
+                         "options": [f"{lv}단계" for lv in MASTER_LEVELS],
+                         "index": MASTER_LEVELS.index(s.master_level)
+                         if s.master_level in MASTER_LEVELS else -1})
         if have:
             # 한 던전·난이도에 경로가 여러 개면 여기서 고른다 (내 녹화, 받은 경로, 이전 녹화)
             items = routes.run_routes(s.dungeon, self.run_variant(), self.waypoint_dir)
@@ -1058,6 +1032,33 @@ class PanelApp:
             s.save()
             self.shop_note = ""
             return True
+        if event_id.startswith("shopcnt:"):
+            # how many of an unlimited item to buy each time the seals are spent (0 / blank = all that is left)
+            try:
+                name = self._shop_items()[int(event_id.split(":", 1)[1])]["name"]
+            except (ValueError, IndexError):
+                return True
+            now = int(s.shop_counts.get(name, 0) or 0)
+            if value.startswith("="):
+                typed = value[1:].strip().replace("개", "").strip()
+                if typed in ("", "남는 만큼"):
+                    now = 0
+                elif typed.isdecimal():
+                    now = int(typed)
+                else:
+                    self.shop_note = f"개수는 숫자로 적어주세요 ('{typed[:20]}' 은 알 수 없습니다)"
+                    return True
+            else:
+                now += 1 if value.startswith("+") else -1
+            now = max(0, min(SEAL_CAP, now))
+            counts = dict(s.shop_counts)
+            counts.pop(name, None)
+            if now:
+                counts[name] = now
+            s.shop_counts = counts
+            s.save()
+            self.shop_note = ""
+            return True
         if event_id == "shop_preset":
             try:
                 i = int(value)
@@ -1073,6 +1074,7 @@ class PanelApp:
                 s.shop_items = list(p["items"])
                 if p.get("order"):
                     s.shop_order = list(p["order"])
+                s.shop_counts = dict(p.get("counts") or {})
                 self.shop_note = f"'{p['name']}' 을 불러왔습니다"
             s.save()
             return True
@@ -1080,9 +1082,10 @@ class PanelApp:
             p = presets[s.shop_preset]
             p["items"] = self._shop_picks()
             p["order"] = [x["name"] for x in self._shop_items()] or list(s.shop_order)
+            p["counts"] = dict(s.shop_counts)
             s.shop_items = list(p["items"])
             s.save()
-            self.shop_note = f"'{p['name']}' 에 저장했습니다 ({len(p['items'])}개, 순서 포함)"
+            self.shop_note = f"'{p['name']}' 에 저장했습니다 (상품 {len(p['items'])}개, 순서·개수 포함)"
             return True
         if event_id == "shop_preset_name":
             name = value.strip()[:20]
@@ -1109,7 +1112,7 @@ class PanelApp:
         elif not items:
             rows.append({"kind": "text", "text": "인장으로 살 수 있는 상품을 찾지 못했습니다"})
         else:
-            todo = shop.plan_picks(items, SEAL_CAP, self._shop_picks(), s.shop_order)
+            todo = shop.plan_picks(items, SEAL_CAP, self._shop_picks(), s.shop_order, s.shop_counts)
             lines.append(f"{SEAL_CAP}개라면: " + (", ".join(f"{shop.short_name(t['name'])} {t['num']}개" for t in todo)
                                                   or "살 것 없음"))
             picks = set(self._shop_picks())
@@ -1126,10 +1129,14 @@ class PanelApp:
                              "buttons": [{"id": f"shopup:{i}", "text": "▲", "enabled": i > 0},
                                          {"id": f"shopdn:{i}", "text": "▼", "enabled": i < len(items) - 1},
                                          {"id": f"shopchk:{i}", "text": "■ 삼" if on else "□ 안 삼", "filled": on}]})
+                if on and shop.unlimited(it):
+                    n = int(s.shop_counts.get(it["name"], 0) or 0)
+                    rows.append({"id": f"shopcnt:{i}", "label": "└ 살 개수", "kind": "stepper", "editable": True,
+                                 "text": str(n) if n else "남는 만큼", "suffix": "개 (한 번에)" if n else ""})
         rows.append({"id": "shop_preset", "label": "프리셋", "kind": "dropdown",
                      "options": [p.get("name") or f"프리셋 {i + 1}" for i, p in enumerate(presets)],
                      "index": s.shop_preset})
-        rows.append({"kind": "buttons", "buttons": [{"id": "shop_preset_save", "text": "지금 체크·순서를 이 프리셋에 저장"}]})
+        rows.append({"kind": "buttons", "buttons": [{"id": "shop_preset_save", "text": "지금 체크·순서·개수를 이 프리셋에 저장"}]})
         rows.append({"id": "shop_preset_name", "label": "이름 바꾸기", "kind": "input",
                      "text": presets[s.shop_preset].get("name") or ""})
         return {"title": "구매 목록", "lines": lines, "rows": rows}
