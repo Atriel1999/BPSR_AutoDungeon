@@ -31,8 +31,11 @@ class BotSettings:
     route_level: Optional[str] = None
     # 구매 목록 창에서 ▲▼로 정한 우선순위 (상품 이름 순서). 비어 있으면 기본 순서.
     shop_order: List[str] = field(default_factory=list)
-    # {unlimited item name: how many to buy each time the seals are spent}. Missing = 1.
+    # {unlimited item name: how many to buy in total}. Missing = 1.
     shop_counts: dict = field(default_factory=dict)
+    # {unlimited item name: how many were bought so far}. Once it reaches the count the item is passed over.
+    # Unchecking and checking the item again (or loading a preset) starts over.
+    shop_bought: dict = field(default_factory=dict)
     # 던전 시작 전에 고를 서약 (시즌 4 던전의 기둥 다섯 개): 치명타/행운/속공/숙련/만능. 빈 값 = 고르지 않음.
     oath: str = ""
 

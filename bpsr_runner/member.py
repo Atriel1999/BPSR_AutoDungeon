@@ -134,8 +134,7 @@ class MemberLoop(threading.Thread):
             pass
         self.on_status("상점 확인")
         try:
-            shop.spend_seals(b, self.on_log, self.stopped, picks=self.settings.shop_items,
-                              order=self.settings.shop_order, counts=self.settings.shop_counts)
+            shop.spend_seals(b, self.on_log, self.stopped, self.settings)
         except Exception as e:          # 상점 때문에 입장을 못 받는 일은 없게 한다
             self.on_log(f"[상점] 건너뜁니다: {e}")
 

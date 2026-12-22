@@ -1282,6 +1282,7 @@ class PanelApp:
                     picks.remove(it["name"])
                 else:
                     picks.append(it["name"])
+                    s.shop_bought = {k: v for k, v in s.shop_bought.items() if k != it["name"]}
                 s.shop_items = picks
             else:
                 names = [x["name"] for x in items]
@@ -1294,7 +1295,7 @@ class PanelApp:
             self.shop_note = ""
             return True
         if event_id.startswith("shopcnt:"):
-            # how many of an unlimited item to buy each time the seals are spent (at least 1)
+            # how many of an unlimited item to buy in total (at least 1)
             try:
                 name = self._shop_items()[int(event_id.split(":", 1)[1])]["name"]
             except (ValueError, IndexError):
@@ -1329,6 +1330,7 @@ class PanelApp:
                 if p.get("order"):
                     s.shop_order = list(p["order"])
                 s.shop_counts = dict(p.get("counts") or {})
+                s.shop_bought = {}
                 self.shop_note = f"'{p['name']}' 을 불러왔습니다"
             s.save()
             return True
@@ -1359,6 +1361,7 @@ class PanelApp:
             head = f"공명 인장 {self.seals}/{SEAL_CAP} · " + head
         lines.append(self.shop_note or head)
         lines.append("위에 있을수록 먼저 삽니다. 한정 상품을 먼저 사고, 남은 인장은 체크한 무제한 상품에 씁니다.")
+        lines.append("무제한 상품은 정한 개수를 다 사면 넘어갑니다. 체크를 껐다 켜면 처음부터 다시 삽니다.")
         rows: List[dict] = []
         items = self._shop_items()
         if self.shop_list is None:
@@ -1366,7 +1369,7 @@ class PanelApp:
         elif not items:
             rows.append({"kind": "text", "text": "인장으로 살 수 있는 상품을 찾지 못했습니다"})
         else:
-            todo = shop.plan_picks(items, SEAL_CAP, self._shop_picks(), s.shop_order, s.shop_counts)
+            todo = shop.plan_picks(items, SEAL_CAP, self._shop_picks(), s.shop_order, s.shop_counts, s.shop_bought)
             lines.append(f"{SEAL_CAP}개라면: " + (", ".join(f"{shop.short_name(t['name'])} {t['num']}개" for t in todo)
                                                   or "살 것 없음"))
             picks = set(self._shop_picks())
@@ -1384,8 +1387,11 @@ class PanelApp:
                                          {"id": f"shopdn:{i}", "text": "▼", "enabled": i < len(items) - 1},
                                          {"id": f"shopchk:{i}", "text": "■ 삼" if on else "□ 안 삼", "filled": on}]})
                 if on and shop.unlimited(it):
+                    n = int(s.shop_bought.get(it["name"], 0) or 0)
+                    done = "" if not n else (f"{n}개 삼" if shop.left_to_buy(s.shop_counts, s.shop_bought, it["name"])
+                                             else "다 삼")
                     rows.append({"id": f"shopcnt:{i}", "label": "└ 살 개수", "kind": "stepper", "editable": True,
-                                 "text": str(shop.buy_count(s.shop_counts, it["name"])), "suffix": "개 (한 번에)"})
+                                 "text": str(shop.buy_count(s.shop_counts, it["name"])), "suffix": f"개 ({done})" if done else "개"})
         rows.append({"id": "shop_preset", "label": "프리셋", "kind": "dropdown",
                      "options": [p.get("name") or f"프리셋 {i + 1}" for i, p in enumerate(presets)],
                      "index": s.shop_preset})
