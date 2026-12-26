@@ -123,7 +123,11 @@ class FollowConfig:
     spirit_timeout: float = 90.0    # 이만큼 쫓아도 못 잡으면 경로로 돌아간다
     spirit_pick_sec: float = 15.0   # 잡은 뒤 떨어진 것(F)을 이만큼 찾는다
     fight_poll: float = 1.2         # 적 목록 조회 간격(초)
-    fight_timeout: float = 90.0     # 한 번의 전투를 이만큼까지만 기다린다
+    fight_timeout: float = 90.0     # 한 번의 전투를 이만큼까지만 기다린다 (피해가 들어가는 중이면 fight_hard_timeout 까지)
+    fight_hard_timeout: float = 240.0
+    fight_progress_sec: float = 8.0 # 마지막 피해가 이 안이면 '피해가 들어가는 중'으로 본다
+    fight_leash_hit_mult: float = 2.0  # 맞고 있는 적은 fight_leash 의 이 배수까지 쫓는다
+    fight_hold_when_hitting: float = 2.0  # 사거리 밖이어도 이 안에 피해가 들어갔으면 걸어가지 않는다 (채널링·차지가 안 끊기게)
     fight_no_damage_sec: float = 8.0  # 붙어 있는데 이만큼 피해가 없으면 자동전투가 꺼진 것으로 본다
     # 붙어 있는 동안 이만큼 지나도 그 적의 HP가 한 번도 안 줄면 '못 때리는 적'으로 보고 이번 주행에서는
     # 무시한다. 시즌 4 거울 속의 심판의 얼음에 갇힌 보스(안티 이매진 보이스)처럼, 몬스터로 잡히지만 아직
@@ -686,6 +690,12 @@ class Follower:
                  f"(가장 가까운 것 {d0:.1f}) - 멈춰서 처리합니다")
 
         deadline = time.time() + self.cfg.fight_timeout
+        # 피해가 계속 들어가는 중이면 fight_timeout 이 지나도 그만두지 않는다 (fight_hard_timeout 까지).
+        # 2026-12-26 황폐한 정원 마스터: 혼자 남은 튼튼한 적을 90초 치다가 HP 1%·3%에서 '그냥 지나갑니다'로 버렸다.
+        # 채널링·차지 스킬은 그 자리에 서서 모으는 동안 적이 걸어 나가 피해가 느리게 들어간다 (지인 제보).
+        hard_deadline = time.time() + max(self.cfg.fight_hard_timeout, self.cfg.fight_timeout)
+        extend_told = False
+        hit_at = 0.0                        # 실제로 피해가 들어간 마지막 시각 (last_damage 와 달리 시작 시각으로 채우지 않는다)
         # 자동전투가 실제로 돌고 있는지는 결과로만 알 수 있다: 붙어 있는데 적의 HP가
         # 전혀 안 줄면 안 때리고 있는 것이다.
         lowest: Dict[str, int] = {}         # 적별로 지금까지 본 가장 낮은 HP
@@ -699,7 +709,16 @@ class Follower:
         approach: Optional[Tuple[str, float, float]] = None
         blocked: Optional[Tuple[str, float]] = None
         blocked_told: set = set()
-        while time.time() < deadline:
+        leash_told: set = set()
+        while True:
+            if time.time() >= deadline:
+                if time.time() < hard_deadline and time.time() - hit_at <= self.cfg.fight_progress_sec:
+                    if not extend_told:
+                        extend_told = True
+                        self.log(f"  [전투] {self.cfg.fight_timeout:.0f}초가 지났지만 피해가 계속 들어가고 있어 더 싸웁니다 "
+                                 f"(최대 {self.cfg.fight_hard_timeout:.0f}초)")
+                else:
+                    break
             if should_stop():
                 return True
             if self._goal_full():
@@ -734,10 +753,10 @@ class Follower:
             # 누군가의 HP가 줄었거나, 보던 적이 사라졌으면(= 죽었으면) 피해가 들어간 것이다.
             alive = {e.id for e in left}
             if any(i not in alive for i in lowest):
-                last_damage = time.time()
+                last_damage = hit_at = time.time()
             for e in left:
                 if e.id in lowest and e.hp < lowest[e.id]:
-                    last_damage = time.time()
+                    last_damage = hit_at = time.time()
                 lowest[e.id] = min(e.hp, lowest.get(e.id, e.hp))
             lowest = {i: hp for i, hp in lowest.items() if i in alive}
 
@@ -780,10 +799,24 @@ class Follower:
                     in_range_since = now
                 time.sleep(0.5)
                 continue
+            if dist > engage and now - hit_at <= self.cfg.fight_hold_when_hitting:
+                # 사거리 밖이어도 방금 피해가 들어갔으면 지금 자리에서 맞히고 있는 것이다 (원거리·채널링·차지).
+                # 여기서 걸어가면 모으던 스킬이 끊긴다 - 멈춰서 둔다. 피해가 멈추면 다시 붙으러 간다.
+                if self.bridge is not None:
+                    self.bridge.stop()
+                approach = None
+                time.sleep(0.5)
+                continue
             if dist > engage:
-                if distance(cur.xz, start) >= self.cfg.fight_leash:
+                away = distance(cur.xz, start)
+                hitting = time.time() - hit_at <= self.cfg.fight_progress_sec
+                if away >= self.cfg.fight_leash * (self.cfg.fight_leash_hit_mult if hitting else 1.0):
                     self.log("  [전투] 너무 멀리 왔습니다. 더 쫓지 않고 경로로 돌아갑니다.")
                     return True
+                if away >= self.cfg.fight_leash and target.id not in leash_told:
+                    leash_told.add(target.id)
+                    self.log(f"  [전투] 전투 자리에서 {away:.0f}m 왔지만 이 적은 맞고 있어서 조금 더 쫓습니다 "
+                             f"(최대 {self.cfg.fight_leash * self.cfg.fight_leash_hit_mult:.0f}m)")
                 self._step_toward(cur.xz, target.pos.xz, radius=engage * 0.5)
                 in_range_since = None
             else:
