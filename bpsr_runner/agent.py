@@ -27,7 +27,7 @@ import threading
 import time
 from typing import Optional
 
-from . import callbots, party_signal, routes, updater
+from . import __plugin__, callbots, party_signal, routes, updater
 from .api import Position
 from .bridge import HOST, BridgeError, LuaError, MoveBridge
 from .member import MemberLoop
@@ -113,6 +113,40 @@ def _process_alive(pid: Optional[int]) -> bool:
             kernel32.CloseHandle(handle)
     except Exception:
         return True
+
+
+def _exe_dir(pid: Optional[int]) -> str:
+    """Folder of a running process' exe, "" when it cannot be read."""
+    if not pid:
+        return ""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel32.OpenProcess(0x1000, False, int(pid))       # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = ctypes.c_ulong(len(buf))
+        ok = kernel32.QueryFullProcessImageNameW(ctypes.c_void_p(handle), 0, buf, ctypes.byref(size))
+        return os.path.dirname(buf.value) if ok else ""
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
+def _wait_game_dir(port: Optional[int], parent: Optional[int], should_quit) -> str:
+    """Folder of the game this program works for: its settings depend on it. The plugin passes the game's
+    process id; started by hand, wait for a game to answer and ask it."""
+    if parent:
+        return _exe_dir(parent)
+    while not should_quit():
+        bridge = _find_bridge(port)
+        if bridge is not None:
+            try:
+                return _exe_dir(bridge.ping().get("pid"))
+            except BridgeError:
+                pass
+        time.sleep(2.0)
+    return ""
 
 
 def _code_stamp() -> tuple:
@@ -244,7 +278,9 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
     def make_member(settings, on_log, on_status):
         return MemberLoop(lambda: holder["bridge"], settings, _make_runner, on_log, on_status)
 
-    app = PanelApp(BotSettings.load(), _make_runner, say=say, make_member=make_member)
+    game_dir = _wait_game_dir(port, parent, should_quit)
+    app = PanelApp(BotSettings.load_for_game(game_dir) if game_dir else BotSettings.load(),
+                   _make_runner, say=say, make_member=make_member)
     _watch_f8(app)
 
     bridge: Optional[MoveBridge] = None
@@ -262,7 +298,6 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
     update = {"url": "", "busy": False, "done": False}
     update_at = 0.0
     code_stamp, code_at, code_note = _code_stamp(), 0.0, False
-    plugin_version = "0"
 
     def check_update():
         try:
@@ -278,7 +313,7 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
 
     def apply_update():
         try:
-            note = updater.apply(update["url"], plugin_version)
+            note = updater.apply(update["url"])
             say("[업데이트] " + note)
             app.update_note = note + " - 오토던전 프로그램을 다시 켭니다..."
             update["done"] = True
@@ -326,10 +361,15 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
             waiting_note, old_note = False, None
             last_sent = None
             try:
-                plugin_version = str(bridge.ping().get("version", "0"))
-                app.plugin_version = plugin_version
+                app.plugin_version = str(bridge.ping().get("version", "0"))
             except BridgeError:
                 pass
+            try:
+                note = updater.sync_plugins(__plugin__)
+                if note:
+                    say("[업데이트]" + note)
+            except OSError as e:
+                say(f"[업데이트] 게임 안 플러그인을 확인하지 못했습니다: {e}")
             season_known = False
             say(f"게임에 연결했습니다 ({bridge.url})")
 

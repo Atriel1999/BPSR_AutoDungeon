@@ -28,7 +28,7 @@
 
 import os
 import uuid
-from typing import Callable, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from . import oath, routes
 from .api import Position
@@ -111,6 +111,10 @@ class PanelApp:
         self.notes_rows: Optional[List[dict]] = None     # patch notes, read once
         # --- dungeon queue (reserve tab) ---
         self.loot_table = {}                     # {(dungeon id, master level, class): [(part, best, main, sub)]}
+        # what "add" puts in; chosen on the tab itself, apart from the run tab (user)
+        self.q_dungeon, self.q_variant = settings.dungeon, routes.variant(settings.difficulty, settings.master_level)
+        self.q_routes: Dict[str, str] = {}       # {routes key: file name} picked on the tab
+        self.q_count = settings.goal or 10       # 0 = no limit (only with wanted equipment)
         self.q_target_on = False
         self.q_target = {"part": 0, "main": 0, "sub": 0, "best": True}     # only [극] items count (user)
         self.q_index = -1                        # entry running now, -1 = the queue is not running
@@ -253,6 +257,11 @@ class PanelApp:
             self.sh_dungeon = s.dungeon
         if self.sh_difficulty not in self._variants(self.sh_dungeon):
             self.sh_difficulty = self._variants(self.sh_dungeon)[0]
+        if self._index(pool, self.q_dungeon) < 0:
+            self.q_dungeon = s.dungeon
+        ready = self._queue_variants()
+        if self.q_variant not in ready:
+            self.q_variant = (ready or self._variants(self.q_dungeon))[0]
         have = self.difficulties()
         diffs = self._diffs(s.dungeon)
         if have and s.difficulty not in have:
@@ -831,13 +840,26 @@ class PanelApp:
 
     # --- dungeon queue ------------------------------------------------------
 
+    def _queue_variants(self) -> List[str]:
+        """Difficulties of the chosen dungeon that have a waypoint file to run (Hard, Master = 1, Master6)."""
+        return [v for v in self._variants(self.q_dungeon)
+                if routes.run_routes(self.q_dungeon, v, self.waypoint_dir)]
+
+    def _queue_route(self) -> Optional[routes.RouteFile]:
+        """The file picked on the tab, else the one the run tab uses for this dungeon."""
+        want = self.q_routes.get(routes.key_of(self.q_dungeon, self.q_variant))
+        for x in routes.run_routes(self.q_dungeon, self.q_variant, self.waypoint_dir):
+            if x.name == want:
+                return x
+        return routes.chosen(self.settings, self.q_dungeon, self.q_variant, self.waypoint_dir)
+
     def _loot_key(self) -> Optional[tuple]:
-        s = self.settings
-        did = dungeon_ids.get(s.dungeon, s.difficulty)
+        difficulty, level = routes.split_variant(self.q_variant)
+        did = dungeon_ids.get(self.q_dungeon, difficulty)
         cls = (self.my_class or {}).get("cls_id")
         if not did or not cls:
             return None
-        return did, int(s.master_level or 1) if s.difficulty == "Master" else 0, cls
+        return did, int(level or 0), cls
 
     def loot_need(self) -> Optional[tuple]:
         """The loot table the reserve tab is missing (the agent reads it from the game)."""
@@ -865,7 +887,22 @@ class PanelApp:
             self.tell("도는 중에는 예약을 바꿀 수 없습니다. 먼저 중지하세요.")
             return
         self.notice = ""
-        if event_id == "q_when":
+        pick = int(value) if value.isdecimal() else -1
+        if event_id == "q_dungeon":
+            pool = self.dungeons()
+            if 0 <= pick < len(pool):
+                self.q_dungeon = pool[pick].file_id
+        elif event_id == "q_diff":
+            have = self._queue_variants()
+            if 0 <= pick < len(have):
+                self.q_variant = have[pick]
+        elif event_id == "q_route":
+            items = routes.run_routes(self.q_dungeon, self.q_variant, self.waypoint_dir)
+            if 0 <= pick < len(items):
+                self.q_routes[routes.key_of(self.q_dungeon, self.q_variant)] = items[pick].name
+        elif event_id == "q_count":
+            self._queue_count(value)
+        elif event_id == "q_when":
             self.q_target_on = value == "1"
         elif event_id in ("q_part", "q_main", "q_sub"):
             f = event_id[2:]
@@ -890,18 +927,34 @@ class PanelApp:
                 q.pop(i)
             elif 0 <= j < len(q):
                 q[i], q[j] = q[j], q[i]
+        if not self.q_target_on and self.q_count < 1:
+            self.q_count = 1                # a plain count must end, or the next dungeon never starts
+        self._fix_selection()
         self._fix_target()
         s.save()
+
+    def _queue_count(self, value: str) -> None:
+        """-/+ or a typed number ("=12"). 0 = no limit, only when looking for equipment."""
+        if value.startswith("="):
+            typed = value[1:].strip().replace("회", "").strip()
+            if typed.isdecimal():
+                self.q_count = min(999, int(typed))
+            elif typed == "" or typed.startswith("무"):
+                self.q_count = 0
+            else:
+                self.tell(f"횟수는 숫자로 적어주세요 ('{typed[:20]}' 은 알 수 없습니다).")
+        else:
+            self.q_count = min(999, max(0, self.q_count + (1 if value.startswith("+") else -1)))
 
     def _queue_add(self) -> None:
         s = self.settings
         self._fix_selection()
-        route = routes.chosen(s, s.dungeon, self.run_variant(), self.waypoint_dir)
+        route = self._queue_route()
         target = None
         if len(s.queue) >= MAX_QUEUE:
             return self.tell(f"예약은 {MAX_QUEUE}개까지 넣을 수 있습니다.")
         if route is None:
-            return self.tell("실행 탭에서 고른 던전에 웨이포인트가 없습니다.")
+            return self.tell("고른 던전에 웨이포인트가 없습니다. 웨이포인트 저장소에서 받으세요.")
         if self.q_target_on:
             if not self._loot_rows():
                 return self.tell("이 던전에서 나오는 장비를 아직 읽지 못했습니다. 잠시 뒤 다시 누르세요.")
@@ -909,10 +962,9 @@ class PanelApp:
             if not (self.q_target["part"] or self.q_target["main"] or self.q_target["sub"]):
                 return self.tell("찾을 장비의 부위나 옵션을 하나 이상 고르세요.")
             target = dict(self.q_target, cls=(self.my_class or {}).get("cls_id"))
-        elif not s.repeat_limited:
-            return self.tell("횟수가 무제한이면 다음 던전으로 넘어가지 않습니다. 횟수를 정하세요.")
-        s.queue.append({"dungeon": s.dungeon, "difficulty": s.difficulty, "level": s.master_level,
-                        "route": route.name, "count": s.goal, "target": target, "done": 0, "state": ""})
+        difficulty, level = routes.split_variant(self.q_variant)
+        s.queue.append({"dungeon": self.q_dungeon, "difficulty": difficulty, "level": level,
+                        "route": route.name, "count": self.q_count, "target": target, "done": 0, "state": ""})
 
     def _queue_start(self) -> None:
         s = self.settings
@@ -1002,33 +1054,50 @@ class PanelApp:
             return f"{name} · {loot.text(e['target'])} · " + (f"최대 {count}" if e["count"] else count)
         return f"{name} · {count}"
 
+    def _queue_form(self) -> List[dict]:
+        """What to add: dungeon, difficulty with level, waypoint, count, and the equipment to look for."""
+        rows = [self._dungeon_row("q_dungeon", self.q_dungeon, True)]
+        have = self._queue_variants()
+        if not have:
+            return rows + [{"label": "난이도", "kind": "text", "text": "웨이포인트가 없습니다 (저장소에서 받으세요)"},
+                           {"id": "win_open", "kind": "button", "text": "웨이포인트 저장소 열기"}]
+        items = routes.run_routes(self.q_dungeon, self.q_variant, self.waypoint_dir)
+        cur = self._queue_route()
+        rows += [{"id": "q_diff", "label": "난이도", "kind": "dropdown",
+                  "options": [routes.variant_label(v) for v in have],
+                  "index": have.index(self.q_variant) if self.q_variant in have else -1},
+                 {"id": "q_route", "label": "웨이포인트", "kind": "dropdown", "options": [x.label for x in items],
+                  "index": items.index(cur) if cur in items else 0},
+                 {"id": "q_when", "label": "끝내기", "kind": "dropdown",
+                  "options": ["횟수를 채우면", "원하는 장비가 나오면"], "index": int(self.q_target_on)},
+                 {"id": "q_count", "label": "최대 횟수" if self.q_target_on else "횟수", "kind": "stepper",
+                  "editable": True, "suffix": "회" if self.q_count else "",
+                  "text": str(self.q_count) if self.q_count else "무제한"}]
+        table = self._loot_rows()
+        if self.q_target_on and not table:
+            rows.append({"kind": "text", "text": "이 던전에서 나오는 장비를 읽지 못했습니다 (한 번 다녀오면 읽힙니다)"
+                         if table is not None or not dungeon_ids.get(self.q_dungeon, routes.split_variant(self.q_variant)[0])
+                         else "이 던전에서 나오는 장비를 게임에서 읽는 중입니다..."})
+        elif self.q_target_on:
+            self._fix_target()
+            for f, label, names in (("part", "부위", loot.PARTS), ("main", "높은 옵션", loot.OPTIONS),
+                                    ("sub", "낮은 옵션", loot.OPTIONS)):
+                opts = loot.choices(table, self.q_target, f)
+                rows.append({"id": "q_" + f, "label": label, "kind": "dropdown",
+                             "options": [names.get(o, str(o)) if o else loot.ANY for o in opts],
+                             "index": opts.index(self.q_target[f])})
+        return rows
+
     def _queue_rows(self) -> List[dict]:
         s, q, busy = self.settings, self.settings.queue, self.running()
         rows: List[dict] = []
         if not busy:
-            d = DUNGEONS.get(s.dungeon)
-            r = routes.chosen(s, s.dungeon, self.run_variant(), self.waypoint_dir)
-            rows.append({"kind": "text", "text": f"넣을 던전: {d.name_kr if d else s.dungeon} "
-                         f"{routes.variant_label(self.run_variant())} · {r.label if r else '웨이포인트 없음'} (실행 탭에서 바꿈)"})
-            rows.append({"id": "goal", "label": "최대 횟수" if self.q_target_on else "횟수", "kind": "stepper",
-                         "editable": True, "suffix": "회" if s.repeat_limited else "",
-                         "text": str(s.repeat_count) if s.repeat_limited else "무제한"})
-            rows.append({"id": "q_when", "label": "끝내기", "kind": "dropdown",
-                         "options": ["횟수를 채우면", "원하는 장비가 나오면"], "index": int(self.q_target_on)})
-            table = self._loot_rows()
-            if self.q_target_on and not table:
-                rows.append({"kind": "text", "text": "이 던전에서 나오는 장비를 읽지 못했습니다 (한 번 다녀오면 읽힙니다)"
-                             if table is not None or not dungeon_ids.get(s.dungeon, s.difficulty)
-                             else "이 던전에서 나오는 장비를 게임에서 읽는 중입니다..."})
-            elif self.q_target_on:
-                self._fix_target()
-                for f, label, names in (("part", "부위", loot.PARTS), ("main", "높은 옵션", loot.OPTIONS),
-                                        ("sub", "낮은 옵션", loot.OPTIONS)):
-                    opts = loot.choices(table, self.q_target, f)
-                    rows.append({"id": "q_" + f, "label": label, "kind": "dropdown",
-                                 "options": [names.get(o, str(o)) if o else loot.ANY for o in opts],
-                                 "index": opts.index(self.q_target[f])})
-            buttons = [{"id": "q_add", "text": "예약에 추가"},
+            if len(q) < MAX_QUEUE:          # a full list needs the room (the plugin draws 16 rows)
+                rows += self._queue_form()
+            else:
+                rows.append({"kind": "text", "text": f"예약이 가득 찼습니다 ({MAX_QUEUE}개). 지우면 더 넣을 수 있습니다."})
+            buttons = [{"id": "q_add", "text": "예약에 추가",
+                        "enabled": len(q) < MAX_QUEUE and bool(self._queue_variants())},
                        {"id": "q_toggle", "text": "예약 시작", "filled": True,
                         "enabled": bool(q) and not self.recorder.active}]
             if any(e["done"] or e["state"] for e in q):
