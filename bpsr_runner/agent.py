@@ -115,6 +115,40 @@ def _process_alive(pid: Optional[int]) -> bool:
         return True
 
 
+def _exe_dir(pid: Optional[int]) -> str:
+    """Folder of a running process' exe, "" when it cannot be read."""
+    if not pid:
+        return ""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel32.OpenProcess(0x1000, False, int(pid))       # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ""
+    try:
+        buf = ctypes.create_unicode_buffer(1024)
+        size = ctypes.c_ulong(len(buf))
+        ok = kernel32.QueryFullProcessImageNameW(ctypes.c_void_p(handle), 0, buf, ctypes.byref(size))
+        return os.path.dirname(buf.value) if ok else ""
+    finally:
+        kernel32.CloseHandle(ctypes.c_void_p(handle))
+
+
+def _wait_game_dir(port: Optional[int], parent: Optional[int], should_quit) -> str:
+    """Folder of the game this program works for: its settings depend on it. The plugin passes the game's
+    process id; started by hand, wait for a game to answer and ask it."""
+    if parent:
+        return _exe_dir(parent)
+    while not should_quit():
+        bridge = _find_bridge(port)
+        if bridge is not None:
+            try:
+                return _exe_dir(bridge.ping().get("pid"))
+            except BridgeError:
+                pass
+        time.sleep(2.0)
+    return ""
+
+
 def _code_stamp() -> tuple:
     """봇 코드 파일들의 (이름, 수정 시각). 바뀌면 봇 프로그램을 다시 켠다 (게임은 그대로)."""
     base = os.path.dirname(os.path.abspath(__file__))
@@ -244,7 +278,9 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
     def make_member(settings, on_log, on_status):
         return MemberLoop(lambda: holder["bridge"], settings, _make_runner, on_log, on_status)
 
-    app = PanelApp(BotSettings.load(), _make_runner, say=say, make_member=make_member)
+    game_dir = _wait_game_dir(port, parent, should_quit)
+    app = PanelApp(BotSettings.load_for_game(game_dir) if game_dir else BotSettings.load(),
+                   _make_runner, say=say, make_member=make_member)
     _watch_f8(app)
 
     bridge: Optional[MoveBridge] = None

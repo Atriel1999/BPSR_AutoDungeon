@@ -29,7 +29,8 @@ PACKAGE = ip.ROOT
 TARGET = os.path.join(os.environ.get("LOCALAPPDATA", os.path.expanduser("~")), "BPSR_AutoDungeon")
 
 # 이 PC의 것이라 묶음으로 덮어쓰지 않는 파일
-NEVER = {"bpsr_runner/settings.json", "bpsr_runner/calibration.json", "game_dir.txt"}
+NEVER = {"bpsr_runner/settings.json", "bpsr_runner/settings_steam.json", "bpsr_runner/settings_official.json",
+         "bpsr_runner/calibration.json", "game_dir.txt"}
 KEEP_IF_PRESENT = {"bpsr_runner/dungeon_ids.json", "bpsr_runner/boss_points.json"}
 SKIP_DIRS = {"__pycache__", "logs", ".git", "old_backup"}
 

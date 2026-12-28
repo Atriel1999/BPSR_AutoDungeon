@@ -5,10 +5,26 @@
 
 import json
 import os
+import threading
+import uuid
 from dataclasses import asdict, dataclass, field
 from typing import List, Optional
 
 CONFIG_PATH = os.path.join(os.path.dirname(__file__), "settings.json")
+# One program serves both clients, but each game keeps its own settings (shop list, queue, run tab, switches).
+# settings.json is what 0.2.5 and older used for both: a game's first start copies it, and it stays as it was.
+_SAVE_LOCK = threading.Lock()
+
+
+def game_kind(game_dir: str) -> str:
+    """Which client a game folder belongs to. By kind, not by path: the official client's folder name
+    carries its version (release_4.7) and would lose the settings at every game update."""
+    parts = os.path.normcase(os.path.abspath(game_dir)).split(os.sep)
+    return "steam" if "steamapps" in parts else "official"
+
+
+def game_path(kind: str) -> str:
+    return os.path.join(os.path.dirname(CONFIG_PATH), f"settings_{kind}.json")
 
 
 @dataclass
@@ -130,9 +146,35 @@ class BotSettings:
 
     # --- 저장/복원 ----------------------------------------------------------
 
-    def save(self, path: str = CONFIG_PATH) -> None:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(asdict(self), f, indent=2, ensure_ascii=False)
+    path = CONFIG_PATH          # not a field (no annotation): the file this object is saved to
+
+    def save(self, path: Optional[str] = None) -> None:
+        path = path or self.path
+        text = json.dumps(asdict(self), indent=2, ensure_ascii=False)
+        tmp = f"{path}.{os.getpid()}.tmp"
+        with _SAVE_LOCK:                # the panel and the runner thread both save
+            try:
+                with open(tmp, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(tmp, path)   # never leaves a half-written file behind
+            except OSError:             # somebody (antivirus) holds the file for a moment: write it in place
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+
+    @classmethod
+    def load_for_game(cls, game_dir: str) -> "BotSettings":
+        """This game's settings. The first time they start as a copy of the shared settings.json.
+        device_id stays common, or one game could not take down what the other uploaded."""
+        path = game_path(game_kind(game_dir))
+        base = cls.load()
+        if not base.device_id and not os.path.exists(CONFIG_PATH):
+            base.device_id = uuid.uuid4().hex
+            base.save(CONFIG_PATH)
+        s = cls.load(path) if os.path.exists(path) else base
+        s.device_id = base.device_id or s.device_id
+        s.path = path
+        s.save()
+        return s
 
     @classmethod
     def load(cls, path: str = CONFIG_PATH) -> "BotSettings":

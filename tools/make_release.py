@@ -19,7 +19,8 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DLL = "stellar_bridge/bin/Release/Stellar.BotBridge.dll"
 TOP_FILES = ["setup.bat", "install_plugin.bat", "run_agent.bat", "requirements.txt", "설치방법.txt"]
-SKIP_FILES = {"bpsr_runner/settings.json", "bpsr_runner/calibration.json"}
+SKIP_FILES = {"bpsr_runner/settings.json", "bpsr_runner/settings_steam.json", "bpsr_runner/settings_official.json",
+              "bpsr_runner/calibration.json"}
 SKIP_DIRS = {"__pycache__", "backup", "logs", "screenshots"}
 
 

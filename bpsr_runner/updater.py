@@ -33,7 +33,8 @@ SIG_ASSET = "AutoDungeon_update.sig"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TIMEOUT = 20
 
-NEVER = {"bpsr_runner/settings.json", "bpsr_runner/calibration.json", "game_dir.txt"}
+NEVER = {"bpsr_runner/settings.json", "bpsr_runner/settings_steam.json", "bpsr_runner/settings_official.json",
+         "bpsr_runner/calibration.json", "game_dir.txt"}
 KEEP_IF_PRESENT = {"bpsr_runner/dungeon_ids.json", "bpsr_runner/boss_points.json"}
 DLL = "stellar_bridge/bin/Release/Stellar.BotBridge.dll"
 
