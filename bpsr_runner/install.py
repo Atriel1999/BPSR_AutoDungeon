@@ -48,8 +48,10 @@ def running_game_dirs() -> list:
     if os.environ.get("BPSR_INSTALLER_TEST"):
         return []                         # test runs (sandbox folders) while the real game is open
     try:
-        out = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True, text=True,
-                             timeout=15, creationflags=0x08000000).stdout
+        # Bytes, not text: tasklist answers in the Windows code page while this python runs in UTF-8 mode, so
+        # one running program with a Korean name made the whole answer None. Only ASCII names matter here.
+        out = subprocess.run(["tasklist", "/fo", "csv", "/nh"], capture_output=True,
+                             timeout=15, creationflags=0x08000000).stdout.decode("ascii", "replace")
     except (OSError, subprocess.SubprocessError):
         return []
     import ctypes
@@ -57,7 +59,7 @@ def running_game_dirs() -> list:
     dirs = []
     for line in out.splitlines():
         cols = [c.strip('"') for c in line.split('","')]
-        if len(cols) < 2 or not cols[0].lower().startswith("starasia"):
+        if len(cols) < 2 or not cols[0].strip('"').lower().startswith("starasia"):
             continue
         h = k32.OpenProcess(0x1000, False, int(cols[1]))    # PROCESS_QUERY_LIMITED_INFORMATION
         if not h:

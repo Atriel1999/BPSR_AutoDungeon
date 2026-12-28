@@ -27,7 +27,7 @@ import threading
 import time
 from typing import Optional
 
-from . import callbots, party_signal, routes, updater
+from . import __plugin__, callbots, party_signal, routes, updater
 from .api import Position
 from .bridge import HOST, BridgeError, LuaError, MoveBridge
 from .member import MemberLoop
@@ -262,7 +262,6 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
     update = {"url": "", "busy": False, "done": False}
     update_at = 0.0
     code_stamp, code_at, code_note = _code_stamp(), 0.0, False
-    plugin_version = "0"
 
     def check_update():
         try:
@@ -278,7 +277,7 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
 
     def apply_update():
         try:
-            note = updater.apply(update["url"], plugin_version)
+            note = updater.apply(update["url"])
             say("[업데이트] " + note)
             app.update_note = note + " - 오토던전 프로그램을 다시 켭니다..."
             update["done"] = True
@@ -326,10 +325,15 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
             waiting_note, old_note = False, None
             last_sent = None
             try:
-                plugin_version = str(bridge.ping().get("version", "0"))
-                app.plugin_version = plugin_version
+                app.plugin_version = str(bridge.ping().get("version", "0"))
             except BridgeError:
                 pass
+            try:
+                note = updater.sync_plugins(__plugin__)
+                if note:
+                    say("[업데이트]" + note)
+            except OSError as e:
+                say(f"[업데이트] 게임 안 플러그인을 확인하지 못했습니다: {e}")
             season_known = False
             say(f"게임에 연결했습니다 ({bridge.url})")
 

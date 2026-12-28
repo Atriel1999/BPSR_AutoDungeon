@@ -10,7 +10,8 @@
   - settings.json, calibration.json (이 PC의 설정)은 zip 에 없고, 있어도 쓰지 않는다.
   - dungeon_ids.json, boss_points.json (돌면서 배운 것)과 waypoints 의 파일은 이 PC에 없을 때만 넣는다.
     새 던전 경로는 들어오고, 내가 녹화한 것은 덮이지 않는다.
-  - 게임 안 플러그인 DLL 은 manifest 의 plugin 이 지금 게임에 올라온 것보다 높을 때만 바꾼다.
+  - 게임 안 플러그인 DLL 은 게임 폴더마다 그 안의 파일 버전을 보고, manifest 의 plugin 보다 낮은 것만 바꾼다
+    (Steam판과 공식판이 프로그램 하나를 같이 쓴다. 한쪽에서 업데이트해도 양쪽 DLL 이 바뀌어야 한다).
     게임이 켜져 있어 잠겨 있으면 옛 파일 이름을 바꿔 두고 새 파일을 넣는다 (게임을 다시 켜면 적용).
   - 다 넣으면 봇 프로그램을 다시 켠다 (게임은 그대로).
 """
@@ -96,11 +97,41 @@ def _game_plugin_dirs() -> list:
     return out
 
 
-def _put_dll(data: bytes) -> str:
+def dll_version(path: str) -> str:
+    """File version of a DLL ("0.8.2.0"), "0" when missing or unreadable."""
+    import ctypes
+    api = ctypes.windll.version
+    size = api.GetFileVersionInfoSizeW(path, None)
+    if not size:
+        return "0"
+    buf = ctypes.create_string_buffer(size)
+    ptr, length = ctypes.c_void_p(), ctypes.c_uint()
+    if (not api.GetFileVersionInfoW(path, 0, size, buf)
+            or not api.VerQueryValueW(buf, "\\", ctypes.byref(ptr), ctypes.byref(length)) or length.value < 16):
+        return "0"
+    info = ctypes.cast(ptr, ctypes.POINTER(ctypes.c_uint32))     # VS_FIXEDFILEINFO
+    return f"{info[2] >> 16}.{info[2] & 0xffff}.{info[3] >> 16}.{info[3] & 0xffff}"
+
+
+def _put_dll(data: bytes, plugin: str) -> str:
+    """Put the plugin into every game folder whose file is older. One line for the user, "" if none was."""
     dirs = _game_plugin_dirs()
     if not dirs:
         return " (게임 폴더를 몰라 플러그인은 못 바꿨습니다 - install_plugin.bat 을 실행하세요)"
-    return "".join(sorted({_put_dll_one(d, data) for d in dirs}))
+    old = [d for d in dirs if newer(plugin, dll_version(os.path.join(d, "Stellar.BotBridge.dll")))]
+    return "".join(sorted({_put_dll_one(d, data) for d in old}))
+
+
+def sync_plugins(plugin: str) -> str:
+    """Bring game folders with an older plugin up to the copy that came with this program. Needed when the
+    program was updated from the other game (Steam / official): this game's DLL was not replaced then, and
+    restarting the game alone could never fix it."""
+    source = os.path.join(ROOT, *DLL.split("/"))
+    if newer(plugin, dll_version(source)):
+        return ""                       # our own copy is not the new one either
+    with open(source, "rb") as f:
+        data = f.read()
+    return _put_dll(data, plugin)
 
 
 def _put_dll_one(target_dir: str, data: bytes) -> str:
@@ -128,7 +159,7 @@ def _put_dll_one(target_dir: str, data: bytes) -> str:
         return f" (플러그인은 못 바꿨습니다: {e} - 게임을 끄고 install_plugin.bat 을 실행하세요)"
 
 
-def apply(url: str, plugin_now: str) -> str:
+def apply(url: str) -> str:
     """zip 을 받아 넣는다. 사용자에게 보여줄 한 줄을 돌려준다. 실패하면 예외."""
     r = requests.get(url, timeout=120)
     r.raise_for_status()
@@ -166,8 +197,8 @@ def apply(url: str, plugin_now: str) -> str:
     note = f"v{manifest.get('version', '?')} 로 업데이트했습니다"
     if added:
         note += f" · 새 경로 {added}개"
-    if DLL in names and newer(str(manifest.get("plugin", "0")), plugin_now):
-        note += _put_dll(z.read(DLL))
+    if DLL in names:
+        note += _put_dll(z.read(DLL), str(manifest.get("plugin", "0")))
     shutil.rmtree(os.path.join(ROOT, "bpsr_runner", "__pycache__"), ignore_errors=True)
     return note
 
@@ -200,7 +231,7 @@ def install_latest() -> int:
     print(f"      새 버전 v{version} 을 받는 중...")
     try:
         # 설치 중에는 게임이 꺼져 있다: 플러그인도 바로 바꾼다
-        print("      " + apply(url, "0"))
+        print("      " + apply(url))
         return 0
     except Exception as e:
         print(f"      받지 못했습니다 ({e}). 묶음의 v{__version__} 으로 깝니다.")
