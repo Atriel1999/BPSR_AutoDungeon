@@ -492,6 +492,7 @@ class PanelApp:
             return
         if event_id == "sh_title":              # before the busy check: it can arrive after the upload button
             self.sh_title = (value or "").strip()[:routes.MAX_TITLE]
+            self.say(f"[공유] 올릴 이름을 받았습니다: '{self.sh_title}'")
             return
         if self.sh_job is not None and self.sh_job.busy or self.dl_job is not None and self.dl_job.busy:
             self.sh_note = "저장소와 주고받는 중입니다. 잠시 뒤에 다시 누르세요."
@@ -559,8 +560,10 @@ class PanelApp:
         if not items:
             rows.append({"kind": "text", "text": "이 던전·난이도는 가진 웨이포인트가 없습니다."})
         if any(self._can_put(r) for r in items):
-            rows.append({"kind": "text", "text": f"올릴 때 붙일 이름 ({routes.MAX_TITLE}자까지, 비워도 됨. 적고 엔터)"})
-            rows.append({"id": "sh_title", "kind": "input", "text": self.sh_title, "enabled": not busy})
+            # Always enabled: the plugin drops what was typed when the row is disabled at that moment.
+            rows.append({"id": "sh_title", "label": "이름", "kind": "input", "enabled": True, "text": self.sh_title})
+            rows.append({"kind": "text", "text": f"올릴 이름: {self.sh_title}" if self.sh_title
+                         else f"올릴 이름: 없음 (위 칸에 {routes.MAX_TITLE}자까지 적고 엔터, 비워도 됨)"})
         for i, r in enumerate(items):
             if r.kind != "shared" and r.shared_id:
                 buttons = [{"id": f"sh_del_{i}", "text": "저장소에서 내리기", "enabled": not busy}]
