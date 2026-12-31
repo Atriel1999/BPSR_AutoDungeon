@@ -16,7 +16,7 @@
 -- 그래서 "시작만 시키고 바로 돌아온다". 됐는지는 봇이 게임 상태로 확인한다.
 
 local A = {}
-A.version = 39
+A.version = 40
 
 -- Set below. enter() and reply_join() need it before the skill button view of the dungeon opens.
 local install_guard
@@ -724,6 +724,47 @@ function A.rec_jumps_stop()
   pcall(function() Z.GlobalTimerMgr:StopFrameTimer(REC_TIMER) end)
   rawset(_G, "__bb_rec_jumps", nil)
   return "ok"
+end
+
+-- Text standing in a text box of our panel, found by the label in the same row: "ok|text" or "none|why".
+-- Looks at every active text box once (11-17 ms), so call it on a button press, not in a loop.
+local function active_of(cls)
+  local out = {}
+  pcall(function()
+    local all = UnityEngine.Object.FindObjectsOfType(typeof(cls))
+    for i = 0, all.Length - 1 do out[#out + 1] = all[i] end
+  end)
+  return out
+end
+
+function A.box_text(label)
+  local ui, tmp = UnityEngine.UI, TMPro
+  local labels, boxes = {}, {}
+  for _, cls in pairs({ a = tmp and tmp.TextMeshProUGUI, b = ui.Text }) do
+    for _, t in ipairs(active_of(cls)) do
+      if string.find(tostring(t.text), label, 1, true) then labels[#labels + 1] = t.transform end
+    end
+  end
+  for _, cls in pairs({ a = tmp and tmp.TMP_InputField, b = ui.InputField }) do
+    for _, f in ipairs(active_of(cls)) do
+      local t = f.transform
+      for _ = 1, 4 do
+        if t == nil then break end
+        if t.name == "UGuiTextInput" then boxes[#boxes + 1] = { f, t } break end
+        t = t.parent
+      end
+    end
+  end
+  for up = 1, 4 do                      -- the box closest to the label wins
+    for _, b in ipairs(boxes) do
+      local row = b[2]
+      for _ = 1, up do row = row and row.parent end
+      for _, l in ipairs(labels) do
+        if row ~= nil and l:IsChildOf(row) then return "ok|" .. tostring(b[1].text) end
+      end
+    end
+  end
+  return "none|" .. #boxes .. " boxes, " .. #labels .. " labels"
 end
 
 -- "true" when the refresh guard is in place (for checks).

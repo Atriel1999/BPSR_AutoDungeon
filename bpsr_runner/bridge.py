@@ -16,6 +16,7 @@
 이동만 맡는다. F 상호작용, 자동공격, UI 클릭은 여전히 키/마우스다.
 """
 
+import json
 import os
 import re
 import time
@@ -515,6 +516,12 @@ class MoveBridge:
     def normal_attack(self, hold_frames: int = 4) -> None:
         """일반 공격(슬롯 1)을 누르고 hold_frames 뒤 뗀다 (공중 낙하 공격 등, 키/마우스 입력 없음)."""
         self.act(f"normal_attack({int(hold_frames)})")
+
+    def box_text(self, label: str) -> Tuple[Optional[str], str]:
+        """(what stands in the text box next to this label in our panel, ""), or (None, why it was not found)."""
+        reply = self.act("box_text(" + json.dumps(label, ensure_ascii=False) + ")") or ""
+        kind, _, text = reply.partition("|")
+        return (text, "") if kind == "ok" else (None, text or "no answer")
 
     def actor_state(self) -> Optional[int]:
         """내 캐릭터의 상태 번호 (EActorState: 0 보통, 3 점프, 14 낙하, 16 부유(Flow), 17 활공 ...). 못 읽으면 None."""
