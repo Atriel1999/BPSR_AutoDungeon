@@ -2163,7 +2163,7 @@ class BotRunner(threading.Thread):
 
     DEALER_PHASE = (0.68, 0.80)     # boss HP where the invulnerable phase starts (70.0-75.0 % in the logs)
     DEALER_PHASE_MIN = 20.0         # shorter than this was not the phase (it lasts 66-68 s)
-    DEALER_PHASE_MAX = 90.0
+    DEALER_PHASE_MAX = 70.0         # nobody hits the boss: go back anyway
 
     def _dealer_phase(self, api: GameSceneAPI, b, dungeon) -> None:
         """Invulnerable phase for a dealer route: no gimmick F and no mashing in the middle. Go to a pillar at once,
