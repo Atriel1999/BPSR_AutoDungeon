@@ -111,6 +111,7 @@ class FollowConfig:
     fight_radius: float = 15.0      # 이 안에 살아있는 적이 있으면 전투로 본다
     fight_height: float = 6.0       # 높이 차이가 이보다 큰 적(다른 층)은 길목 전투에서 뺀다
     fight_engage_dist: float = 4.0  # 이 거리까지 붙은 뒤에는 자동공격에 맡긴다
+    fight_air_wait: float = 3.0     # wait this long for a landing when a leap hides the enemies being fought
     fight_leash: float = 14.0       # 전투 시작 지점에서 이만큼 넘게는 안 쫓는다
     # '빛을 되짚는 영체': 몬스터로 나오는 것은 파티 모두 같이 쫓아가 잡는다. 잡으면 바닥에 떨어지는
     # 아이템(F)은 파티원 중 한 명만 주워도 되므로 파티장(혼자일 때 포함)만 줍는다 (사용자 지정).
@@ -208,6 +209,7 @@ class Follower:
         self._names: Dict[str, str] = {}      # 적 id -> 게임이 알려 준 이름 (hit_info)
         self._ignored: Dict[str, str] = {}   # 못 때리는 것으로 본 적 id -> 이름 (이번 주행 동안 무시)
         self._cant_hit_told: set = set()     # '맞을 수 없음'이라 건너뛴다고 이미 알린 적 id
+        self._height_hidden: set = set()    # ids the last _enemies_near left out only because of height
         self._priority_ids: Dict[str, str] = {}  # 지금 근처의 '먼저 잡을 적' id -> 이름 (cfg.fight_priority)
         self._priority_told: set = set()     # 먼저 친다고 이미 알린 적 id
         self._prev_f_retried: set = set()    # 앞 F 를 다시 눌러 본 워프 지점 번호 (한 번만)
@@ -490,7 +492,10 @@ class Follower:
         # 다른 층의 적은 뺀다. 거리는 수평으로만 재서, 검은 안개 요새 42번(빛기둥으로 올라간 윗층, 높이 262)에서
         # 바로 아래층(241)의 적에게 붙어 HP 100% 그대로 30초 넘게 서 있었다 (2026-12-01 02:13).
         me = self.api.position_or_last() if self.api is not None else None
+        self._height_hidden = set()
         if me is not None:
+            self._height_hidden = {e.id for e in found
+                                   if abs(float(e.pos.y) - float(me.y)) > self.cfg.fight_height}
             found = [e for e in found if abs(float(e.pos.y) - float(me.y)) <= self.cfg.fight_height]
         # 게임이 '맞을 수 없음'을 켜 둔 적(얼음에 갇힌 보스 등)은 목표로 삼지 않는다.
         info = getattr(self.api, "hit_info", None)
@@ -710,6 +715,8 @@ class Follower:
         blocked: Optional[Tuple[str, float]] = None
         blocked_told: set = set()
         leash_told: set = set()
+        seen = {e.id for e in enemies}      # every enemy this fight has counted
+        air_since: Optional[float] = None
         while True:
             if time.time() >= deadline:
                 if time.time() < hard_deadline and time.time() - hit_at <= self.cfg.fight_progress_sec:
@@ -746,6 +753,20 @@ class Follower:
                 continue
 
             left = self._enemies_near(cur.xz)
+            if not left and seen & self._height_hidden:
+                # Leaping skills (Wind Knight) lift the character 6-8 m, past fight_height, so the enemies right
+                # below looked like another floor and the fight ended with 7 of them alive (2027-01-01 04:43:52).
+                # Stand still until the landing and count again. Still hidden after that: really another floor.
+                if air_since is None:
+                    air_since = time.time()
+                if time.time() - air_since < self.cfg.fight_air_wait:
+                    if self.bridge is not None:
+                        self.bridge.stop()
+                    time.sleep(0.2)
+                    continue
+            if left:
+                air_since = None
+                seen.update(e.id for e in left)
             if not left:
                 self.log(f"  [전투] 정리 완료 ({self._fights}번째)")
                 return True
