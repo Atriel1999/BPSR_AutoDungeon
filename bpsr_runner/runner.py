@@ -2152,7 +2152,10 @@ class BotRunner(threading.Thread):
         self._pillar_next = time.time() + 5.0
         if b.press_on_buff_state().startswith("done"):
             time.sleep(1.5)
-            self._log(f"[보스] 기둥 정화 뒤 침식 {b.buff_layer(buff_id)}")
+            after = b.buff_layer(buff_id)
+            self._log(f"[보스] 기둥 정화 뒤 침식 {after}")
+            if after >= press_at:
+                self._pillar_next = time.time() + 30.0      # it did nothing: do not run to and fro
         else:
             self._pillar_waited = True
         self._chase_hold = time.time() + 4.0

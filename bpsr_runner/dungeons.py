@@ -144,7 +144,9 @@ DUNGEONS: Dict[str, Dungeon] = {
                                       # 77 이상에서 누른다 (사용자 기준 '80 이상'과 같은 순간).
                                       # Master 1 rises in steps of 5 and never showed more than 75, so 77 was never
                                       # reached: 39 waits, 0 presses in the logs up to 2027-01-01.
-                                      boss_pillar_buff=(881613, 75, 1003),
+                                      # Next to the pillar it no longer rises (left at 70, arrived with 60-75), so
+                                      # leave at boss_follow_pillar_at and press on arrival from this many up.
+                                      boss_pillar_buff=(881613, 50, 1003),
                                       boss_follow_pillar_at=70,
                                       # 기둥: 위 (563.22,-152.64) / 아래 = 장면 개체 2151 (541.4,-107.4) 에서 중앙 쪽 1.7m.
                                       # 보스 자리: 위 기둥 쪽은 실측 (546.2,-149.0) 두 번; 아래 기둥 쪽은 중앙 대칭 추정.
