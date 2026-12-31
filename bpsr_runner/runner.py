@@ -2161,6 +2161,81 @@ class BotRunner(threading.Thread):
         self._chase_hold = time.time() + 4.0
         return True
 
+    DEALER_PHASE = (0.68, 0.80)     # boss HP where the invulnerable phase starts (70.0-75.0 % in the logs)
+    DEALER_PHASE_MIN = 20.0         # shorter than this was not the phase (it lasts 66-68 s)
+    DEALER_PHASE_MAX = 90.0
+
+    def _dealer_phase(self, api: GameSceneAPI, b, dungeon) -> None:
+        """Invulnerable phase for a dealer route: no gimmick F and no mashing in the middle. Go to a pillar at once,
+        stay there, purify when the erosion is up, and go back to the boss when its HP falls again."""
+        if getattr(self, "_gimmick_done", False):
+            return
+        now = time.time()
+        boss = self._boss_pos(b)
+        hp, top = getattr(self, "_boss_hp", 0) or 0, getattr(self, "_boss_max_hp", 0) or 0
+        low, high = self.DEALER_PHASE
+        if boss is None or top <= 0 or not low <= hp / top <= high or now < getattr(self, "_banmyeol_until", 0.0):
+            self._gimmick_hp = (None, now)
+            return
+        prev, since = getattr(self, "_gimmick_hp", (None, now))
+        if prev != hp or now < getattr(self, "_chase_hold", 0.0):
+            self._gimmick_hp = (hp, now)
+            return
+        me = api.position_or_last()
+        if now - since < 1.5 or me is None or b.actor_state() == 9:
+            return
+        px, pz = min(dungeon.boss_half[1], key=lambda p: (Vec2(*p) - me.xz).length)
+        self._log(f"[보스] 무적 감지 - 딜러용: 참격은 막지 않고 기둥에서 기다립니다 (x={px:.1f}, z={pz:.1f})")
+        self._status("보스 무적 - 기둥에서 대기")
+        buff_id, press_at, btn = dungeon.boss_pillar_buff
+        start, next_press, missing, why = now, 0.0, 0, "시간 초과"
+        paused = self._set_auto_battle(False)       # it would run back to the boss
+        try:
+            self._dash_to(api, b, px, pz)
+            while time.time() - start < self.DEALER_PHASE_MAX:
+                if self.stopped():
+                    return
+                try:
+                    self._watch_half_attack(api, b, dungeon)
+                    if time.time() < getattr(self, "_banmyeol_until", 0.0):
+                        why = "반쪽 장판"
+                        break
+                    if b.actor_state() == 9:
+                        why = "사망"
+                        break
+                    st = b.state()
+                    if st.get("dungeon_flow") != "Playing":
+                        why = "던전 끝"
+                        break
+                    missing = missing + 1 if self._boss_pos(b) is None else 0
+                    if missing >= 5:
+                        why = "보스가 안 보임"
+                        break
+                    if not missing and self._boss_hp < hp - top * 0.003:
+                        why = "보스 HP 가 다시 깎임"
+                        break
+                    if (Vec2(px, pz) - Vec2(float(st["x"]), float(st["z"]))).length > 1.5:
+                        b.move(px, pz, radius=0.8, ttl=0.7)
+                    elif time.time() >= next_press and b.buff_layer(buff_id) >= press_at:
+                        self._press_pillar_on_buff(b, buff_id, press_at, btn, wait=2.0, pillar=(px, pz),
+                                                   api=api, dungeon=dungeon)
+                        next_press = time.time() + 8.0
+                        time.sleep(1.0)
+                        self._log(f"[보스] 기둥 정화 뒤 침식 {b.buff_layer(buff_id)}")
+                except (BridgeError, LuaError, KeyError, TypeError, ValueError):
+                    pass
+                time.sleep(0.3)
+            took = time.time() - start
+            self._gimmick_done = took >= self.DEALER_PHASE_MIN and why in ("보스 HP 가 다시 깎임", "시간 초과")
+            self._log(f"[보스] 기둥 대기 끝 ({took:.0f}초, {why})")
+        finally:
+            # After crossing the barrier the half floor code turns it on again itself.
+            if paused and getattr(self, "_half_state", "") != "crossed":
+                self._set_auto_battle(True)
+            self._gimmick_hp = (None, time.time())
+            self._eng_hp = None
+            self._status("보스전 / 클리어 대기")
+
     def _handle_boss_gimmick(self, api: Optional[GameSceneAPI], dungeon) -> None:
         """보스전 중 기믹 F -> 추가 스킬(~) 연타를 처리한다 (미망・검은 안개 요새 등).
 
@@ -2177,6 +2252,9 @@ class BotRunner(threading.Thread):
         if now - getattr(self, "_gimmick_polled", 0.0) < 0.7:
             return
         self._gimmick_polled = now
+        if getattr(self, "_boss_dealer", False) and getattr(dungeon, "boss_half", None):
+            self._dealer_phase(api, b, dungeon)
+            return
         try:
             if self._mash_extra_skill(b, wait_appear=0.0, max_sec=18.0):
                 return
@@ -2779,6 +2857,8 @@ class BotRunner(threading.Thread):
                                          routes.variant(s.difficulty, s.route_level or s.master_level), WAYPOINT_DIR)
             try:
                 route = load_route(wp_path)
+                # Set in the route file: its user leaves blocking the big slash to others (see _dealer_phase).
+                self._boss_dealer = routes.is_dealer(wp_path)
             except (FileNotFoundError, ValueError) as e:
                 self._log(f"[오류] {e}")
                 self._status("오류")
