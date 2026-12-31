@@ -1708,6 +1708,9 @@ class BotRunner(threading.Thread):
         last_log = 0.0
         self._flow_end_since = None
         self._eng_hp = None                 # 보스 HP 가 줄고 있는지 (싸움이 붙었는지) 새로 본다
+        self._far_since = None              # state of _follow_boss, fresh for every boss
+        self._chase_hold = self._pillar_next = 0.0
+        self._pillar_waited = self._gimmick_done = False
         leave_tried = False
 
         while time.time() < deadline:
@@ -1776,7 +1779,10 @@ class BotRunner(threading.Thread):
                 last_log = now
                 left = int(deadline - now)
                 self._log(f"[클리어] 대기 중... 남은 시간 {left // 60}분 {left % 60}초")
-            time.sleep(1.0)
+            if dungeon is not None and getattr(dungeon, "boss_follow_pillar_at", None) is not None:
+                self._follow_boss(api, dungeon)
+            else:
+                time.sleep(1.0)
 
         self._log(f"[클리어] {timeout // 60}분 안에 '나가기'가 안 떴습니다. 실패로 처리합니다.")
         return False
@@ -1967,6 +1973,8 @@ class BotRunner(threading.Thread):
         # 침식이 77 이 될 때까지 기둥 앞에서 기다리는 동안 가만히 서 있지 않게 (사용자 요청, 2026-12-01).
         if self.settings.auto_attack and self._set_auto_battle(True):
             self._log("[보스] 기둥 도착 - 자동전투 다시 켬 (키 입력 없음)")
+        if getattr(dungeon, "boss_follow_pillar_at", None) is not None:
+            return                      # _follow_boss comes back to a pillar when the buff is high enough
         cond = getattr(dungeon, "boss_pillar_buff", None) if dungeon is not None else None
         if cond is not None:
             self._press_pillar_on_buff(b, *cond, pillar=(ex, ez), api=api, dungeon=dungeon)
@@ -2046,6 +2054,110 @@ class BotRunner(threading.Thread):
         best = state.partition("|")[2] if state.startswith("expired") else f"{seen_best} (10초마다 본 값)"
         self._log(f"[보스] {wait:.0f}초 동안 침식이 {min_layer} 에 닿지 않아 기둥을 누르지 않았습니다 (최고 {best})")
 
+    FOLLOW_FAR = 7.0            # the boss is out of reach from here on
+    FOLLOW_STOP = 4.5           # close enough, leave the rest to auto battle
+    FOLLOW_RUN = 14.0           # farther than this: run there instead of walking
+    FOLLOW_AFTER_SEC = 1.0      # out of reach this long before walking (leaping skills go out and back)
+
+    def _follow_boss(self, api: Optional[GameSceneAPI], dungeon, secs: float = 3.0) -> None:
+        """Stay with the boss for a few seconds; the patterns (half floor, invulnerable, gimmick F) keep priority.
+
+        Called from the clear wait in place of its one second sleep. The screen checks there are slow, so this has its
+        own quick loop.
+        """
+        b = self._actions_bridge()
+        if api is None or b is None or self._move_bridge() is None:
+            time.sleep(1.0)
+            return
+        end = time.time() + secs
+        while time.time() < end and not self.stopped():
+            try:
+                self._follow_boss_tick(api, b, dungeon)
+                if self._bridge_state().get("dungeon_flow") != "Playing":
+                    return
+            except (BridgeError, LuaError, KeyError, TypeError, ValueError):
+                pass
+            time.sleep(0.25)
+
+    def _follow_boss_tick(self, api: GameSceneAPI, b, dungeon) -> None:
+        self._watch_half_attack(api, b, dungeon)
+        if time.time() < getattr(self, "_banmyeol_until", 0.0):
+            self._far_since = None
+            return
+        self._handle_boss_gimmick(api, dungeon)
+        now = time.time()
+        if self.stopped() or b.actor_state() == 9 or now < getattr(self, "_banmyeol_until", 0.0):
+            self._far_since = None
+            return
+        if self._pillar_when_high(api, b, dungeon):
+            return
+        boss, me = self._boss_pos(b), api.position_or_last()
+        if boss is None or me is None or abs(getattr(self, "_boss_y", me.y) - me.y) > 10.0:
+            self._far_since = None
+            return
+        # Just went to the middle for the invulnerable phase: stay there for its F.
+        if now - getattr(self, "_gimmick_center_tried", 0.0) < 6.0:
+            self._far_since = None
+            return
+        gap = (boss - me.xz).length
+        far = getattr(self, "_far_since", None)
+        if gap <= self.FOLLOW_STOP or (far is None and gap <= self.FOLLOW_FAR):
+            self._far_since = None
+            return
+        if far is None:
+            self._far_since = far = now
+            self._chase_hold = now + 4.0
+        if now - far < self.FOLLOW_AFTER_SEC:
+            return
+        way = (boss - me.xz).normalized()
+        tx, tz = boss.x - way.x * 4.0, boss.z - way.z * 4.0
+        if gap > self.FOLLOW_RUN:
+            self._log(f"[보스] 보스를 따라갑니다 (보스까지 {gap:.0f}m)")
+            self._navigate_to(api, tx, tz)
+            self._far_since = None
+        else:
+            b.move(tx, tz, radius=0.5, ttl=0.7)
+
+    def _pillar_when_high(self, api: GameSceneAPI, b, dungeon) -> bool:
+        """Go to the nearer pillar when the erosion is high, press its F, come back. True if it went."""
+        cond, half = getattr(dungeon, "boss_pillar_buff", None), getattr(dungeon, "boss_half", None)
+        if cond is None or half is None:
+            return False
+        buff_id, press_at, btn = cond
+        layer = b.buff_layer(buff_id)
+        if layer < dungeon.boss_follow_pillar_at:
+            self._pillar_waited = False
+            return False
+        now = time.time()
+        # Waited in vain before: only go again once it can be pressed right away.
+        if now < getattr(self, "_pillar_next", 0.0) or (getattr(self, "_pillar_waited", False) and layer < press_at):
+            return False
+        # The invulnerable phase with its F in the middle starts at 70-75 % HP. Do not be away at a pillar then.
+        hp, top = getattr(self, "_boss_hp", 0) or 0, getattr(self, "_boss_max_hp", 0) or 0
+        if top > 0 and 0.68 <= hp / top <= 0.80 and not getattr(self, "_gimmick_done", False):
+            return False
+        me = api.position_or_last()
+        if me is None:
+            return False
+        px, pz = min(half[1], key=lambda p: (Vec2(*p) - me.xz).length)
+        self._log(f"[보스] 침식 {layer} - 기둥으로 갑니다 (x={px:.1f}, z={pz:.1f})")
+        self._far_since = None
+        paused = self._set_auto_battle(False)
+        try:
+            self._dash_to(api, b, px, pz)
+        finally:
+            if paused:
+                self._set_auto_battle(True)
+        self._press_pillar_on_buff(b, buff_id, press_at, btn, wait=10.0, pillar=(px, pz), api=api, dungeon=dungeon)
+        self._pillar_next = time.time() + 5.0
+        if b.press_on_buff_state().startswith("done"):
+            time.sleep(1.5)
+            self._log(f"[보스] 기둥 정화 뒤 침식 {b.buff_layer(buff_id)}")
+        else:
+            self._pillar_waited = True
+        self._chase_hold = time.time() + 4.0
+        return True
+
     def _handle_boss_gimmick(self, api: Optional[GameSceneAPI], dungeon) -> None:
         """보스전 중 기믹 F -> 추가 스킬(~) 연타를 처리한다 (미망・검은 안개 요새 등).
 
@@ -2096,7 +2208,8 @@ class BotRunner(threading.Thread):
             max_hp = getattr(self, "_boss_max_hp", 0)
             if boss_pos is not None and hp > 0 and max_hp > 0 and hp < max_hp * 0.85:
                 prev_hp, since = getattr(self, "_gimmick_hp", (None, now))
-                if prev_hp != hp:
+                if prev_hp != hp or now < getattr(self, "_chase_hold", 0.0):
+                    # Out of reach and on the way to the boss: the HP stands still because nobody hits it.
                     self._gimmick_hp = (hp, now)
                 elif now - since >= 2.0 and now - getattr(self, "_gimmick_center_tried", 0.0) >= 12.0:
                     need_center = True
@@ -2138,6 +2251,7 @@ class BotRunner(threading.Thread):
             if not b.interact(prompt["uuid"]):
                 return
             self._log(f"[보스] 기믹 F 실행 (버튼 {prompt.get('btn')}, 상호작용 {prompt.get('cfg')}, 키 입력 없음)")
+            self._gimmick_done = True
             self._mash_extra_skill(b, wait_appear=4.5, max_sec=75.0, force_after_f=True)
             escape = getattr(dungeon, "boss_gimmick_escape", None)
             if escape is not None and not self.stopped():

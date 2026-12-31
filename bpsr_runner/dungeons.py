@@ -103,6 +103,9 @@ class Dungeon(NamedTuple):
     # 한쪽 변의 가운데(spots[i])로 가서 그쪽 반(pillars[i] 가 있는 반, 탱커 쪽)을 친다. 가운데에 '허식 장벽'.
     # 그 사이에 장벽을 넘어 반대쪽 기둥으로 가는 게 정답. pillars 와 spots 는 같은 순서 (spots[i] = pillars[i] 쪽을 침).
     boss_half: Optional[Tuple[str, Tuple[Tuple[float, float], ...], Tuple[Tuple[float, float], ...]]] = None
+    # Walk after the boss by its live position between the patterns, and go to a pillar only when the buff of
+    # boss_pillar_buff reaches this many layers (needs boss_half for the pillar spots). None = the old way.
+    boss_follow_pillar_at: Optional[int] = None
     # 구슬을 장판에 넣는 기믹 (윌다 '헤루가의 그림자', 사용자 설명 2026-12-15): (구슬 base_id, 장판 base_id).
     # 둘 다 게임 개체 목록(EntityDict)의 EntDummy 다. 구슬 위에 서면 구슬이 따라오고, 장판 위에서 구슬이 사라질 때까지 기다린다.
     boss_orb_pool: Optional[Tuple[Tuple[int, ...], int]] = None   # ((구슬 base_id 들 - 마스터 색 바뀐 것 포함), 장판)
@@ -139,7 +142,10 @@ DUNGEONS: Dict[str, Dungeon] = {
                                       # 침식은 3씩 오르다 80 을 넘는 순간 바로 떨어져서 80 이상은 보이지 않는다
                                       # (2026-12-01 매 프레임 확인: 최고 78; 예전 77->60, 79->62). 떨어지기 직전인
                                       # 77 이상에서 누른다 (사용자 기준 '80 이상'과 같은 순간).
-                                      boss_pillar_buff=(881613, 77, 1003),
+                                      # Master 1 rises in steps of 5 and never showed more than 75, so 77 was never
+                                      # reached: 39 waits, 0 presses in the logs up to 2027-01-01.
+                                      boss_pillar_buff=(881613, 75, 1003),
+                                      boss_follow_pillar_at=70,
                                       # 기둥: 위 (563.22,-152.64) / 아래 = 장면 개체 2151 (541.4,-107.4) 에서 중앙 쪽 1.7m.
                                       # 보스 자리: 위 기둥 쪽은 실측 (546.2,-149.0) 두 번; 아래 기둥 쪽은 중앙 대칭 추정.
                                       boss_half=("반멸", ((563.22, -152.64), (542.1, -109.0)),
