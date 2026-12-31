@@ -27,6 +27,7 @@
 """
 
 import os
+import time
 import uuid
 from typing import Callable, Dict, List, Optional
 
@@ -47,6 +48,7 @@ MASTER_LEVELS = routes.ROUTE_MASTER_LEVELS               # only 1 and 6 are farm
 # 서약 고르기 칸의 선택지. 빈 값 = 고르지 않음.
 OATH_CHOICES = ("",) + oath.OATHS
 NOTES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "patch_notes.txt")
+TITLE_WAIT_SEC = 1.5        # upload button: wait this long for the typed name
 MAX_QUEUE = 7                                            # rows left on the tab (the plugin draws 16)
 
 
@@ -488,11 +490,11 @@ class PanelApp:
             if i is not None:
                 self.sh_difficulty = diffs[i]
             return
+        if event_id == "sh_title":              # before the busy check: it can arrive after the upload button
+            self.sh_title = (value or "").strip()[:routes.MAX_TITLE]
+            return
         if self.sh_job is not None and self.sh_job.busy or self.dl_job is not None and self.dl_job.busy:
             self.sh_note = "저장소와 주고받는 중입니다. 잠시 뒤에 다시 누르세요."
-            return
-        if event_id == "sh_title":
-            self.sh_title = (value or "").strip()[:routes.MAX_TITLE]
             return
         if event_id == "sh_best":
             self._best_one(routes.key_of(self.sh_dungeon, self.sh_difficulty))
@@ -506,16 +508,24 @@ class PanelApp:
         if event_id.startswith("sh_put_") and self._can_put(r):
             self.sh_note = "올리는 중..."
 
+            used = {"title": ""}
+
+            def send():
+                # The text box hands over its text when it loses the focus, which can be after the button press.
+                time.sleep(TITLE_WAIT_SEC)
+                used["title"] = self.sh_title
+                return routes.upload(r.name, fid, diff, self.char_name, s.device_id, self.waypoint_dir,
+                                     self.my_class, used["title"])
+
             def put(rid, err):
                 if err:
                     self._sh_done(f"올리지 못했습니다: {err}")
                 else:
-                    self._sh_done("저장소에 올렸습니다.")
+                    self._sh_done(f"'{used['title']}' 이름으로 저장소에 올렸습니다." if used["title"]
+                                  else "이름 없이 저장소에 올렸습니다.")
                     self.sh_title = ""
                     self.dl_all, self.dl_tried = None, False    # 저장소 창 목록도 새로
-            self.sh_job = routes.Job(
-                lambda: routes.upload(r.name, fid, diff, self.char_name, s.device_id, self.waypoint_dir,
-                                      self.my_class, self.sh_title), put)
+            self.sh_job = routes.Job(send, put)
         elif event_id.startswith("sh_del_") and r.kind != "shared" and r.shared_id:
             self.sh_note = "저장소에서 내리는 중..."
 
@@ -549,7 +559,7 @@ class PanelApp:
         if not items:
             rows.append({"kind": "text", "text": "이 던전·난이도는 가진 웨이포인트가 없습니다."})
         if any(self._can_put(r) for r in items):
-            rows.append({"kind": "text", "text": f"올릴 때 붙일 이름 ({routes.MAX_TITLE}자까지, 비워도 됨)"})
+            rows.append({"kind": "text", "text": f"올릴 때 붙일 이름 ({routes.MAX_TITLE}자까지, 비워도 됨. 적고 엔터)"})
             rows.append({"id": "sh_title", "kind": "input", "text": self.sh_title, "enabled": not busy})
         for i, r in enumerate(items):
             if r.kind != "shared" and r.shared_id:
