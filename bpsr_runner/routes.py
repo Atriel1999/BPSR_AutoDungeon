@@ -213,6 +213,11 @@ def choose(settings, file_id: str, difficulty: str, name: str) -> None:
     settings.routes = routes
 
 
+def is_dealer(path: str) -> bool:
+    """Route made for a dealer: skip the boss gimmicks that somebody else in the party takes."""
+    return _meta(path).get("boss_dealer") is True
+
+
 def shared_id_of(path: str) -> str:
     """이 경로 파일의 서버 번호 (받은 것이거나 내가 올린 것). 없으면 ""."""
     m = _meta(path)

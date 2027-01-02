@@ -285,6 +285,16 @@ def run(port: Optional[int] = None, should_quit=lambda: False,
 
     bridge: Optional[MoveBridge] = None
     last_sent, last_sent_at = None, 0.0
+
+    def read_box(label: str) -> Optional[str]:
+        try:
+            text, why = bridge.box_text(label) if bridge is not None else (None, "no game")
+        except (BridgeError, LuaError) as e:
+            text, why = None, str(e)
+        if text is None:
+            say(f"[공유] '{label}' 칸을 화면에서 찾지 못했습니다: {why}")
+        return text
+    app.read_box = read_box
     waiting_note, old_note = False, None
     was_running = False
     season_known, season_retry = False, 0.0

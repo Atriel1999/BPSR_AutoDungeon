@@ -16,7 +16,10 @@
 -- 그래서 "시작만 시키고 바로 돌아온다". 됐는지는 봇이 게임 상태로 확인한다.
 
 local A = {}
-A.version = 38
+A.version = 40
+
+-- Set below. enter() and reply_join() need it before the skill button view of the dungeon opens.
+local install_guard
 
 local function vm(name) return package.loaded["ui.view_model." .. name] end
 
@@ -32,6 +35,7 @@ end
 --   masterDiff  마스터 도전 난이도 (노멀/하드는 0). 마스터는 단계마다 id가 따로 있지
 --               않고 이 값으로 고른다 (기록: 마스터 6 = (6565, nil, src, 1, 0, 6))
 function A.enter(dungeonId, selectType, masterDiff)
+  pcall(install_guard)
   local hero = vm("hero_dungeon_main_vm")
   if hero == nil then return "no vm" end
   start(function(src) hero.AsyncStartEnterDungeon(dungeonId, nil, src, selectType, 0, masterDiff) end)
@@ -80,6 +84,7 @@ end
 -- 파티원: 파티장이 입장을 눌렀을 때 뜨는 확인에 답한다.
 -- (게임의 team_enter_vm.AsyncReplyJoinActivity(agree, cancelToken) -> ReplyJoinActivity({isAgree}))
 function A.reply_join(agree)
+  pcall(install_guard)
   local team = vm("team_enter_vm")
   if team == nil then return "no vm" end
   start(function(src) team.AsyncReplyJoinActivity(agree, src:CreateToken()) end)
@@ -141,7 +146,11 @@ A.keep_auto = false
 -- 봇이 켜 둔 동안에는 그 새로고침을 건너뛰게 한다. keep_auto 가 false 면 원래 함수가
 -- 그대로 돈다. 원본은 전역에 한 번만 보관해서, 이 파일이 다시 실행돼도 껍데기 위에
 -- 껍데기를 씌우지 않는다.
-local function install_guard()
+--
+-- It has to be in place before the view of the dungeon opens. Installed only when auto battle was switched on inside
+-- the dungeon, it did nothing for that run: in the logs up to 2027-01-01 all 12 first runs after a game start lost
+-- auto battle (up to 190 times), none of the 225 later runs did so more than 10 times.
+install_guard = function()
   local cls = package.loaded["ui.view.fighterbtns_view"]
   if type(cls) ~= "table" then return false end
   local orig = rawget(_G, "__bb_refresh_orig")
@@ -717,6 +726,54 @@ function A.rec_jumps_stop()
   return "ok"
 end
 
+-- Text standing in a text box of our panel, found by the label in the same row: "ok|text" or "none|why".
+-- Looks at every active text box once (11-17 ms), so call it on a button press, not in a loop.
+local function active_of(cls)
+  local out = {}
+  pcall(function()
+    local all = UnityEngine.Object.FindObjectsOfType(typeof(cls))
+    for i = 0, all.Length - 1 do out[#out + 1] = all[i] end
+  end)
+  return out
+end
+
+function A.box_text(label)
+  local ui, tmp = UnityEngine.UI, TMPro
+  local labels, boxes = {}, {}
+  for _, cls in pairs({ a = tmp and tmp.TextMeshProUGUI, b = ui.Text }) do
+    for _, t in ipairs(active_of(cls)) do
+      if string.find(tostring(t.text), label, 1, true) then labels[#labels + 1] = t.transform end
+    end
+  end
+  for _, cls in pairs({ a = tmp and tmp.TMP_InputField, b = ui.InputField }) do
+    for _, f in ipairs(active_of(cls)) do
+      local t = f.transform
+      for _ = 1, 4 do
+        if t == nil then break end
+        if t.name == "UGuiTextInput" then boxes[#boxes + 1] = { f, t } break end
+        t = t.parent
+      end
+    end
+  end
+  for up = 1, 4 do                      -- the box closest to the label wins
+    for _, b in ipairs(boxes) do
+      local row = b[2]
+      for _ = 1, up do row = row and row.parent end
+      for _, l in ipairs(labels) do
+        if row ~= nil and l:IsChildOf(row) then return "ok|" .. tostring(b[1].text) end
+      end
+    end
+  end
+  return "none|" .. #boxes .. " boxes, " .. #labels .. " labels"
+end
+
+-- "true" when the refresh guard is in place (for checks).
+function A.guard_state()
+  local cls = package.loaded["ui.view.fighterbtns_view"]
+  return tostring(type(cls) == "table" and rawget(_G, "__bb_refresh_orig") ~= nil
+    and cls.refreshAutoBattleSwitch ~= rawget(_G, "__bb_refresh_orig"))
+end
+
 -- 봇이 끝날 때 부른다. 자동전투 상태는 건드리지 않고, 화면의 새로고침만 원래대로 돌게
 -- 하고, 혹시 눌린 채 남은 점프·대시 버튼을 뗀다.
 function A.release()
@@ -1072,4 +1129,5 @@ function A.dungeon_loot(dungeonId, master)
 end
 
 rawset(_G, "__bb_act", A)
+pcall(install_guard)
 return "actions v" .. A.version
